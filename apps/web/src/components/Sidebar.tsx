@@ -290,7 +290,7 @@ export function Sidebar({
               <UiSubheading>Caption side</UiSubheading>
               <div className="relative flex gap-[3px] rounded-lg border border-white/10 bg-zinc-800/60 p-[3px]">
                 <span
-                  className="absolute inset-y-[3px] left-[3px] w-[calc((100%-9px)/2)] rounded-md border border-white/10 bg-zinc-800 shadow-sm transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] data-[pos=right]:translate-x-[calc(100%+3px)]"
+                  className="absolute inset-y-[3px] left-[3px] w-[calc((100%-9px)/2)] rounded-md bg-zinc-700 transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] data-[pos=right]:translate-x-[calc(100%+3px)]"
                   data-pos={captionDirection === "rtl" ? "right" : "left"}
                   aria-hidden
                 />
