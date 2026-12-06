@@ -20,7 +20,7 @@ import {
 import { Sidebar } from "./components/Sidebar";
 import { ensureFontsLoaded, FRAME_FONT_FAMILY } from "./lib/fonts";
 import { clearSettings, loadSettings, saveSettings } from "./lib/settings";
-import { createZip, type ZipEntry } from "./lib/zip";
+import { createZipWriter, yieldToBrowser } from "./lib/zip";
 
 const ALL_FIELDS: ExifField[] = [
   "camera",
@@ -104,6 +104,15 @@ const saved = loadSettings(
 function baseName(name: string): string {
   const dot = name.lastIndexOf(".");
   return dot > 0 ? name.slice(0, dot) : name;
+}
+
+function saveDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
@@ -225,6 +234,7 @@ export default function App() {
 
   const step = useCallback(
     (delta: number) => {
+      setError(null);
       setIndex((i) => Math.max(0, Math.min(files.length - 1, i + delta)));
     },
     [files.length],
@@ -379,13 +389,18 @@ export default function App() {
         captionDirection,
       },
     });
-    return result.toBlob(type);
+    try {
+      return await result.toBlob(type);
+    } finally {
+      result.canvas.width = result.canvas.height = 0;
+    }
   };
 
   const outputName = (source: File, type: "image/jpeg" | "image/png") =>
     `${baseName(source.name)}-framed.${type === "image/png" ? "png" : "jpg"}`;
 
   const withRendering = async (task: () => Promise<void>, fallback: string) => {
+    setError(null);
     setRendering(true);
     try {
       await task();
@@ -400,24 +415,22 @@ export default function App() {
     if (!file || !image) return;
     void withRendering(async () => {
       const blob = await renderBlob(file, type, exif);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = outputName(file, type);
-      a.click();
-      URL.revokeObjectURL(url);
+      saveDownload(blob, outputName(file, type));
     }, "Download failed");
   };
 
   /** Frame every photo in the batch with the current options and save one ZIP. */
   const downloadZip = async () => {
     if (files.length < 2) return;
+    setError(null);
     setRendering(true);
     setZipProgress({ done: 0, total: files.length });
     try {
-      const entries: ZipEntry[] = [];
+      const archive = createZipWriter();
       const used = new Set<string>();
       for (let i = 0; i < files.length; i++) {
+        // Let the browser paint progress before starting the next decode.
+        await yieldToBrowser();
         const source = files[i]!;
         // The photo being edited keeps its edited metadata
         const meta = i === index && image ? exif : undefined;
@@ -427,15 +440,10 @@ export default function App() {
           name = `${baseName(source.name)}-framed-${n}.jpg`;
         }
         used.add(name);
-        entries.push({ name, data: new Uint8Array(await blob.arrayBuffer()) });
+        await archive.add(name, blob);
         setZipProgress({ done: i + 1, total: files.length });
       }
-      const url = URL.createObjectURL(createZip(entries));
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "exifmat.zip";
-      a.click();
-      URL.revokeObjectURL(url);
+      saveDownload(archive.finish(), "exifmat.zip");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Export failed");
     } finally {

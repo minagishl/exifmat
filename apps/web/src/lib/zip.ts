@@ -10,20 +10,33 @@ const CRC_TABLE = (() => {
   return table;
 })();
 
-function crc32(data: Uint8Array): number {
+const CHECKSUM_CHUNK = 1024 * 1024;
+const CHECKSUM_BUDGET_MS = 8;
+const UINT16_MAX = 0xffff;
+const UINT32_MAX = 0xffffffff;
+
+export function yieldToBrowser(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+async function crc32(blob: Blob): Promise<number> {
   let crc = 0xffffffff;
-  for (let i = 0; i < data.length; i++) {
-    crc = CRC_TABLE[(crc ^ data[i]!) & 0xff]! ^ (crc >>> 8);
+  let start = performance.now();
+  for (let offset = 0; offset < blob.size; offset += CHECKSUM_CHUNK) {
+    const data = new Uint8Array(await blob.slice(offset, offset + CHECKSUM_CHUNK).arrayBuffer());
+    for (const byte of data) {
+      crc = CRC_TABLE[(crc ^ byte) & 0xff]! ^ (crc >>> 8);
+    }
+    if (offset + CHECKSUM_CHUNK < blob.size && performance.now() - start >= CHECKSUM_BUDGET_MS) {
+      await yieldToBrowser();
+      start = performance.now();
+    }
   }
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-export interface ZipEntry {
-  name: string;
-  data: Uint8Array<ArrayBuffer>;
-}
-
-export function createZip(entries: ZipEntry[], now = new Date()): Blob {
+/** Append each image's headers and checksum while it is being exported. */
+export function createZipWriter(now = new Date()) {
   const encoder = new TextEncoder();
   const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
   const dosDate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
@@ -31,11 +44,21 @@ export function createZip(entries: ZipEntry[], now = new Date()): Blob {
   const parts: BlobPart[] = [];
   const central: Uint8Array<ArrayBuffer>[] = [];
   let offset = 0;
+  let centralSize = 0;
 
-  for (const entry of entries) {
-    const name = encoder.encode(entry.name);
-    const crc = crc32(entry.data);
-    const size = entry.data.length;
+  async function add(filename: string, blob: Blob): Promise<void> {
+    const name = encoder.encode(filename);
+    const size = blob.size;
+    const nextOffset = offset + 30 + name.length + size;
+    const nextCentralSize = centralSize + 46 + name.length;
+    if (
+      name.length > UINT16_MAX ||
+      central.length >= UINT16_MAX ||
+      nextOffset + nextCentralSize + 22 > UINT32_MAX
+    ) {
+      throw new Error("This batch exceeds the ZIP size limit. Export fewer photos at a time.");
+    }
+    const crc = await crc32(blob);
 
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true);
@@ -48,7 +71,7 @@ export function createZip(entries: ZipEntry[], now = new Date()): Blob {
     local.setUint32(18, size, true);
     local.setUint32(22, size, true);
     local.setUint16(26, name.length, true);
-    parts.push(local.buffer, name, entry.data);
+    parts.push(local.buffer, name, blob);
 
     const head = new DataView(new ArrayBuffer(46));
     head.setUint32(0, 0x02014b50, true);
@@ -68,16 +91,19 @@ export function createZip(entries: ZipEntry[], now = new Date()): Blob {
     record.set(name, 46);
     central.push(record);
 
-    offset += 30 + name.length + size;
+    offset = nextOffset;
+    centralSize = nextCentralSize;
   }
 
-  const centralSize = central.reduce((sum, r) => sum + r.length, 0);
-  const end = new DataView(new ArrayBuffer(22));
-  end.setUint32(0, 0x06054b50, true);
-  end.setUint16(8, entries.length, true);
-  end.setUint16(10, entries.length, true);
-  end.setUint32(12, centralSize, true);
-  end.setUint32(16, offset, true);
+  function finish(): Blob {
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, central.length, true);
+    end.setUint16(10, central.length, true);
+    end.setUint32(12, centralSize, true);
+    end.setUint32(16, offset, true);
+    return new Blob([...parts, ...central, end.buffer], { type: "application/zip" });
+  }
 
-  return new Blob([...parts, ...central, end.buffer], { type: "application/zip" });
+  return { add, finish };
 }
