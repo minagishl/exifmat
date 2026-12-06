@@ -5,16 +5,16 @@ export interface LoadImageOptions {
   maxWidth?: number;
 }
 
+export interface LoadedImage {
+  image: CanvasImageSource;
+  width: number;
+  height: number;
+  dispose?(): void;
+}
+
 export interface CanvasEnvironment {
   createCanvas(width: number, height: number): FrameCanvas;
-  loadImage(
-    source: ImageInput,
-    options?: LoadImageOptions,
-  ): Promise<{
-    image: CanvasImageSource;
-    width: number;
-    height: number;
-  }>;
+  loadImage(source: ImageInput, options?: LoadImageOptions): Promise<LoadedImage>;
   loadImageFromUrl(url: string): Promise<CanvasImageSource>;
   isNode: boolean;
 }

@@ -1,5 +1,13 @@
 import type { ImageInput } from "./types";
 
+/** Keep the exact byte range, copying only when a Blob cannot use the backing store. */
+export function blobBytes(input: Uint8Array): Uint8Array<ArrayBuffer> {
+  if (input.buffer instanceof ArrayBuffer) {
+    return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  }
+  return new Uint8Array(input);
+}
+
 /** Convert supported image inputs to a Uint8Array for parsing / RAW preview */
 export async function toUint8Array(input: ImageInput): Promise<Uint8Array> {
   if (input instanceof Uint8Array) return input;
@@ -23,7 +31,7 @@ export async function toUint8Array(input: ImageInput): Promise<Uint8Array> {
       s: string,
     ) => Promise<typeof import("node:fs/promises")>;
     const { readFile } = await dynImport("node:fs/promises");
-    return new Uint8Array(await readFile(input));
+    return readFile(input);
   }
 
   if (typeof Blob !== "undefined" && input instanceof Blob) {

@@ -72,15 +72,15 @@ async function toParsable(
 }
 
 /** Drop undefined keys so overrides cannot wipe parsed EXIF values */
-function compactOverride(override?: ExifOverride): ExifOverride | undefined {
-  if (!override) return undefined;
-  const out: ExifOverride = {};
+export function mergeExifOverrides(exif: NormalizedExif, override?: ExifOverride): NormalizedExif {
+  const out = { ...exif };
+  if (!override) return out;
   for (const [key, value] of Object.entries(override) as Array<
     [keyof ExifOverride, ExifOverride[keyof ExifOverride]]
   >) {
     if (value !== undefined && value !== "") out[key] = value;
   }
-  return Object.keys(out).length > 0 ? out : undefined;
+  return out;
 }
 
 /**
@@ -135,11 +135,7 @@ export async function parseExif(
     dateTime: formatDateTime(raw?.DateTimeOriginal ?? raw?.CreateDate),
   };
 
-  const cleaned = compactOverride(override);
-  if (cleaned) {
-    return { ...normalized, ...cleaned };
-  }
-  return normalized;
+  return override ? mergeExifOverrides(normalized, override) : normalized;
 }
 
 const SETTINGS_FIELD_ORDER = ["focalLength", "aperture", "shutter", "iso"] as const;

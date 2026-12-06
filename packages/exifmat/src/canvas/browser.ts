@@ -1,5 +1,7 @@
 import type { FrameCanvas, ImageInput } from "../types";
-import type { CanvasEnvironment, LoadImageOptions } from "./types";
+import { blobBytes } from "../bytes";
+import { heifBrand } from "../raw/formats";
+import type { CanvasEnvironment, LoadedImage, LoadImageOptions } from "./types";
 import { MAX_CANVAS_PIXELS, MAX_CANVAS_SIDE } from "./types";
 
 function mimeFromBytes(bytes: Uint8Array): string {
@@ -7,6 +9,9 @@ function mimeFromBytes(bytes: Uint8Array): string {
   if (bytes[0] === 0x89 && bytes[1] === 0x50) return "image/png";
   if (bytes[0] === 0x47 && bytes[1] === 0x49) return "image/gif";
   if (bytes[0] === 0x52 && bytes[1] === 0x49) return "image/webp";
+  if (bytes[0] === 0x42 && bytes[1] === 0x4d) return "image/bmp";
+  const brand = heifBrand(bytes);
+  if (brand) return `image/${brand}`;
   return "application/octet-stream";
 }
 
@@ -61,17 +66,15 @@ async function blobFromInput(input: ImageInput): Promise<Blob> {
   }
   if (input instanceof Blob) {
     if (input.type && input.type !== "application/octet-stream") return input;
-    const buf = new Uint8Array(await input.arrayBuffer());
-    return new Blob([buf], { type: mimeFromBytes(buf) });
+    const header = new Uint8Array(await input.slice(0, 16).arrayBuffer());
+    return input.slice(0, input.size, mimeFromBytes(header));
   }
   if (input instanceof ArrayBuffer) {
     const bytes = new Uint8Array(input);
     return new Blob([bytes], { type: mimeFromBytes(bytes) });
   }
   if (input instanceof Uint8Array) {
-    const copy = new Uint8Array(input.byteLength);
-    copy.set(input);
-    return new Blob([copy], { type: mimeFromBytes(copy) });
+    return new Blob([blobBytes(input)], { type: mimeFromBytes(input) });
   }
   throw new Error("Unsupported image input in browser");
 }
@@ -101,11 +104,7 @@ function targetSize(
   return { width: w, height: h };
 }
 
-function bakeDrawable(
-  source: CanvasImageSource,
-  width: number,
-  height: number,
-): { image: HTMLCanvasElement; width: number; height: number } {
+function bakeDrawable(source: CanvasImageSource, width: number, height: number): LoadedImage {
   if (width < 1 || height < 1) {
     throw new Error("Decoded image has zero dimensions");
   }
@@ -115,17 +114,22 @@ function bakeDrawable(
   const ctx = el.getContext("2d");
   if (!ctx) throw new Error("Failed to acquire 2D canvas context");
   ctx.drawImage(source, 0, 0, width, height);
-  return { image: el, width, height };
+  return {
+    image: el,
+    width,
+    height,
+    dispose() {
+      el.width = el.height = 0;
+    },
+  };
 }
 
-/**
- * Decode any input into a stable, size-capped HTMLCanvasElement.
- * Baking immediately avoids ImageBitmap lifetime issues and revoked object URLs.
- */
-async function decodeToCanvas(
-  input: ImageInput,
-  options?: LoadImageOptions,
-): Promise<{ image: HTMLCanvasElement; width: number; height: number }> {
+function ownBitmap(image: ImageBitmap): LoadedImage {
+  return { image, width: image.width, height: image.height, dispose: () => image.close() };
+}
+
+/** Decode into a size-capped drawable, avoiding a canvas copy for owned bitmaps. */
+async function loadImage(input: ImageInput, options?: LoadImageOptions): Promise<LoadedImage> {
   if (typeof HTMLImageElement !== "undefined" && input instanceof HTMLImageElement) {
     if (!input.complete || input.naturalWidth === 0) {
       await new Promise<void>((resolve, reject) => {
@@ -143,9 +147,8 @@ async function decodeToCanvas(
 
   if (typeof ImageBitmap !== "undefined" && input instanceof ImageBitmap) {
     const size = targetSize(input.width, input.height, options?.maxWidth);
-    const baked = bakeDrawable(input, size.width, size.height);
-    input.close();
-    return baked;
+    // Snapshot caller-owned pixels without taking ownership of their bitmap.
+    return bakeDrawable(input, size.width, size.height);
   }
 
   const blob = await blobFromInput(input);
@@ -154,21 +157,16 @@ async function decodeToCanvas(
   if (typeof createImageBitmap === "function") {
     try {
       const full = await createImageBitmap(blob);
+      const size = targetSize(full.width, full.height, options?.maxWidth);
+      if (size.width === full.width && size.height === full.height) return ownBitmap(full);
       try {
-        const size = targetSize(full.width, full.height, options?.maxWidth);
-        if (size.width !== full.width || size.height !== full.height) {
-          const resized = await createImageBitmap(full, {
+        return ownBitmap(
+          await createImageBitmap(full, {
             resizeWidth: size.width,
             resizeHeight: size.height,
             resizeQuality: "high",
-          });
-          try {
-            return bakeDrawable(resized, resized.width, resized.height);
-          } finally {
-            resized.close();
-          }
-        }
-        return bakeDrawable(full, full.width, full.height);
+          }),
+        );
       } finally {
         full.close();
       }
@@ -212,7 +210,7 @@ export function createBrowserEnvironment(): CanvasEnvironment {
       el.height = Math.max(1, Math.round(height));
       return wrapHtmlCanvas(el);
     },
-    loadImage: decodeToCanvas,
+    loadImage,
     async loadImageFromUrl(url: string) {
       const img = new Image();
       img.crossOrigin = "anonymous";

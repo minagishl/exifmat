@@ -86,6 +86,28 @@ const blob = await result.toBlob("image/jpeg");
 const buffer = await result.toBuffer("image/png");
 ```
 
+### Reuse a decoded photo
+
+Use `prepareImage` when rendering multiple variants of one photo. It decodes
+the pixels and reads EXIF once. A width cap applies to the prepared pixels, so
+pass the original photo to `createFrame` for a full-size export.
+
+```ts
+import { createFrame, prepareImage } from "exifmat";
+
+const image = await prepareImage(fileOrBuffer, { maxWidth: 1600 });
+try {
+  const first = await createFrame({ image, template: "gallery-dark" });
+  const second = await createFrame({ image, template: "overlay-glass" });
+} finally {
+  image.dispose();
+}
+```
+
+Pass `options.parsedExif` to `createFrame` if you already have the complete
+normalized metadata. `options.exif` still applies partial overrides on top.
+Caller-supplied `ImageBitmap` inputs are not closed by the library.
+
 ## Templates
 
 | ID                     | Description                                                             |

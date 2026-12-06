@@ -5,13 +5,13 @@ import type {
   FrameResult,
   NormalizedExif,
 } from "./types";
-import { parseExif } from "./exif";
+import { mergeExifOverrides } from "./exif";
 import { logos, resolveLogo } from "./logos";
 import { getCanvasEnvironment } from "./canvas";
 import { getTemplate, listTemplates } from "./templates";
 import { defaultFont } from "./templates/utils";
-import { filenameFromInput, toUint8Array } from "./bytes";
-import { resolvePreviewBytes } from "./raw";
+import { blobBytes } from "./bytes";
+import { acquirePreparedImage, isPreparedImage, prepareImage } from "./prepare-image";
 
 /** Canonical field order / library default (time + date on). */
 const DEFAULT_FIELDS: ExifField[] = [
@@ -101,55 +101,32 @@ export async function createFrame(input: CreateFrameInput): Promise<FrameResult>
   }
 
   const options = mergeOptions(input.options);
-  const env = await getCanvasEnvironment();
-  const filename = filenameFromInput(input.image, input.filename);
-
-  // Prefer byte access so RAW preview extraction and EXIF share one read
-  let sourceBytes: Uint8Array | null = null;
+  const { image } = input;
+  const reused = isPreparedImage(image);
+  const prepared = reused
+    ? image
+    : await prepareImage(image, {
+        filename: input.filename,
+        maxWidth: options.maxWidth,
+        parsedExif: options.parsedExif,
+      });
+  const { loaded, release } = acquirePreparedImage(prepared);
   try {
-    sourceBytes = await toUint8Array(input.image);
-  } catch {
-    sourceBytes = null;
+    const exif = mergeExifOverrides(options.parsedExif ?? prepared.exif, options.exif);
+    return await renderFrame(template, options, exif, loaded);
+  } finally {
+    release();
+    if (!reused) prepared.dispose();
   }
+}
 
-  const preview = sourceBytes ? await resolvePreviewBytes(sourceBytes, filename) : null;
-
-  const exifPromise = (async () => {
-    let parsed = sourceBytes
-      ? await parseExif(sourceBytes, options.exif)
-      : await parseExif(input.image, options.exif);
-
-    // Some RAW containers expose little EXIF to parsers; fall back to preview JPEG tags
-    if (
-      preview?.fromRawPreview &&
-      !options.exif &&
-      !parsed.make &&
-      !parsed.model &&
-      !parsed.aperture
-    ) {
-      const fromPreview = await parseExif(preview.bytes);
-      parsed = { ...fromPreview, ...parsed };
-    }
-    return parsed;
-  })();
-
-  const loadOpts = { maxWidth: options.maxWidth };
-
-  const [exif, loaded] = await Promise.all([
-    exifPromise,
-    preview
-      ? env.loadImage(preview.bytes, loadOpts)
-      : env.loadImage(input.image, loadOpts).catch(async (err) => {
-          if (!sourceBytes) throw err;
-          const fallback = await resolvePreviewBytes(sourceBytes, filename);
-          return env.loadImage(fallback.bytes, loadOpts);
-        }),
-  ]);
-
-  if (loaded.width < 1 || loaded.height < 1) {
-    throw new Error("Decoded image has zero dimensions");
-  }
-
+async function renderFrame(
+  template: NonNullable<ReturnType<typeof getTemplate>>,
+  options: ReturnType<typeof mergeOptions>,
+  exif: NormalizedExif,
+  loaded: ReturnType<typeof acquirePreparedImage>["loaded"],
+): Promise<FrameResult> {
+  const env = await getCanvasEnvironment();
   // loadImage already respects maxWidth / canvas caps; keep a safety downscale
   const scaled = scaleDimensions(loaded.width, loaded.height, options.maxWidth);
   let image: CanvasImageSource = loaded.image;
@@ -197,7 +174,7 @@ export async function createFrame(input: CreateFrameInput): Promise<FrameResult>
   const result: FrameResult = {
     canvas,
     exif,
-    template: templateId,
+    template: template.id,
     width: canvas.width,
     height: canvas.height,
     toDataURL(type = "image/jpeg", q = quality) {
@@ -208,9 +185,7 @@ export async function createFrame(input: CreateFrameInput): Promise<FrameResult>
         return canvas.convertToBlob({ type, quality: q });
       }
       const buffer = await result.toBuffer(type, q);
-      const copy = new Uint8Array(buffer.byteLength);
-      copy.set(buffer);
-      return new Blob([copy], { type });
+      return new Blob([blobBytes(buffer)], { type });
     },
     async toBuffer(type = "image/png", q = quality) {
       if (canvas.toBuffer) {

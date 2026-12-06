@@ -96,6 +96,8 @@ export interface CreateFrameOptions extends FrameStyleOptions {
   fields?: ExifField[];
   /** Override parsed EXIF values */
   exif?: ExifOverride;
+  /** Use already-normalized metadata instead of parsing the source. */
+  parsedExif?: NormalizedExif;
   /**
    * Output quality for lossy encodings (JPEG / WebP), from `0` to `1`.
    * Default: `0.92`. Ignored for PNG. Also used as the default for
@@ -115,8 +117,24 @@ export type ImageInput =
   | ImageBitmap
   | string;
 
+export interface PreparedImage {
+  readonly exif: Readonly<NormalizedExif>;
+  readonly width: number;
+  readonly height: number;
+  /** Release the decoded image. Frames already rendering can finish. */
+  dispose(): void;
+}
+
+export interface PrepareImageOptions {
+  /** Limit the decoded width. Prepare again from the original for larger exports. */
+  maxWidth?: number;
+  filename?: string;
+  /** Use already-normalized metadata instead of parsing the source. */
+  parsedExif?: NormalizedExif;
+}
+
 export interface CreateFrameInput {
-  image: ImageInput;
+  image: ImageInput | PreparedImage;
   template?: TemplateId | string;
   options?: CreateFrameOptions;
   /**

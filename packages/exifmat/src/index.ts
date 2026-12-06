@@ -1,4 +1,5 @@
 export { createFrame, availableTemplates } from "./create-frame";
+export { prepareImage } from "./prepare-image";
 export { parseExif, formatCamera, formatSettingsLine, stripBrandFromModel } from "./exif";
 export { logos, resolveLogo, listLogos, loadLogoImage } from "./logos";
 export { DEFAULT_FONT_FAMILY, defaultFont } from "./templates/utils";
@@ -21,6 +22,8 @@ export type {
   FrameStyleOptions,
   CreateFrameOptions,
   ImageInput,
+  PreparedImage,
+  PrepareImageOptions,
   CreateFrameInput,
   FrameCanvas,
   FrameResult,
