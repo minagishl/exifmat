@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   IconBrandGithub,
   IconCheck,
@@ -165,7 +165,7 @@ export function Sidebar({
     onExifChange(next);
   };
 
-  const infoRef = useRef<HTMLDialogElement>(null);
+  const [infoOpen, setInfoOpen] = useState(false);
   const detectedLogo = useMemo(() => resolveLogo(exif), [exif]);
   const qualityPct = Math.round(quality * 100);
   const busy = !canExport || rendering;
@@ -203,7 +203,10 @@ export function Sidebar({
               aria-label="Legal"
               title="Legal"
               className={`${ui.btnOutline} w-8 justify-center px-0!`}
-              onClick={() => infoRef.current?.showModal()}
+              onClick={(e) => {
+                e.currentTarget.focus();
+                setInfoOpen(true);
+              }}
             >
               <IconHelp size={15} stroke={1.75} aria-hidden />
             </button>
@@ -516,7 +519,7 @@ export function Sidebar({
           )}
         </footer>
       </aside>
-      <InfoDialog ref={infoRef} />
+      {infoOpen && <InfoDialog onClose={() => setInfoOpen(false)} />}
     </>
   );
 }

@@ -1,4 +1,4 @@
-import type { Ref } from "react";
+import { useLayoutEffect, useRef } from "react";
 import aboutBg from "../assets/about-bg.webp";
 import { ui } from "../lib/ui";
 
@@ -21,11 +21,18 @@ const ITEMS = [
   },
 ] as const;
 
-export function InfoDialog({ ref }: { ref: Ref<HTMLDialogElement> }) {
+export function InfoDialog({ onClose }: { onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+
   return (
     <dialog
       ref={ref}
       aria-labelledby="info-dialog-title"
+      onClose={onClose}
       onClick={(e) => {
         // Clicking the backdrop targets the <dialog> element itself.
         if (e.target === e.currentTarget) e.currentTarget.close();
