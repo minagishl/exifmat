@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   createFrame,
   listLogos,
@@ -76,6 +76,7 @@ function defaultFieldsFor(template: TemplateId): ExifField[] {
 }
 
 const METADATA_DEBOUNCE_MS = 180;
+const SETTINGS_DEBOUNCE_MS = 300;
 const EMPTY_EXIF: NormalizedExif = {};
 
 type PhotoLoad = { file: File; image: PreparedImage } | { file: File; error: string };
@@ -145,6 +146,12 @@ export default function App() {
   const [sidebarWidth, setSidebarWidth] = useState(() =>
     clampSidebarWidth(saved.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH),
   );
+  const sidebarRef = useRef<HTMLDivElement>(null);
+  const previewSidebarWidth = useCallback((width: number | null) => {
+    const style = sidebarRef.current?.style;
+    if (width === null) style?.removeProperty("--sidebar-drag-width");
+    else style?.setProperty("--sidebar-drag-width", `${width}px`);
+  }, []);
 
   const previewEdits = useDebouncedValue(edits, METADATA_DEBOUNCE_MS);
   const previewExif =
@@ -161,7 +168,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    saveSettings({
+    const settings = {
       template,
       showLogo,
       colorLogo,
@@ -171,7 +178,19 @@ export default function App() {
       quality,
       captionDirection,
       sidebarWidth,
-    });
+    };
+    let dirty = true;
+    const persist = () => {
+      if (!dirty) return;
+      dirty = false;
+      saveSettings(settings);
+    };
+    const timer = setTimeout(persist, SETTINGS_DEBOUNCE_MS);
+    window.addEventListener("pagehide", persist);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("pagehide", persist);
+    };
   }, [
     template,
     showLogo,
@@ -247,7 +266,8 @@ export default function App() {
   useEffect(() => {
     if (files.length < 2) return;
     const onKey = (e: KeyboardEvent) => {
-      if (isInteractiveTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.defaultPrevented || isInteractiveTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey)
+        return;
       if (e.key === "ArrowLeft") step(-1);
       else if (e.key === "ArrowRight") step(1);
     };
@@ -319,20 +339,23 @@ export default function App() {
     });
   };
 
-  const onTemplateChange = (id: TemplateId) => {
-    const wasDateOff = DATE_OFF_BY_DEFAULT.has(template);
-    const nowDateOff = DATE_OFF_BY_DEFAULT.has(id);
-    setTemplate(id);
-    if (!wasDateOff && nowDateOff) {
-      setFields((prev) => prev.filter((f) => !DATETIME_FIELDS.includes(f)));
-    } else if (wasDateOff && !nowDateOff) {
-      setFields((prev) => {
-        const next = new Set(prev);
-        for (const f of DATETIME_FIELDS) next.add(f);
-        return ALL_FIELDS.filter((f) => next.has(f));
-      });
-    }
-  };
+  const onTemplateChange = useCallback(
+    (id: TemplateId) => {
+      const wasDateOff = DATE_OFF_BY_DEFAULT.has(template);
+      const nowDateOff = DATE_OFF_BY_DEFAULT.has(id);
+      setTemplate(id);
+      if (!wasDateOff && nowDateOff) {
+        setFields((prev) => prev.filter((f) => !DATETIME_FIELDS.includes(f)));
+      } else if (wasDateOff && !nowDateOff) {
+        setFields((prev) => {
+          const next = new Set(prev);
+          for (const f of DATETIME_FIELDS) next.add(f);
+          return ALL_FIELDS.filter((f) => next.has(f));
+        });
+      }
+    },
+    [template],
+  );
 
   const renderBlob = async (
     source: File,
@@ -461,6 +484,7 @@ export default function App() {
       fields={ALL_FIELDS}
       fieldSet={fieldSet}
       onToggleField={toggleField}
+      onFieldsChange={setFields}
       exif={exif}
       onExifChange={(next) => {
         if (image) setEdits({ image, exif: next });
@@ -511,10 +535,15 @@ export default function App() {
         />
       </div>
 
-      <ResizeDivider sidebarWidth={sidebarWidth} onWidthChange={setSidebarWidth} />
+      <ResizeDivider
+        sidebarWidth={sidebarWidth}
+        onWidthPreview={previewSidebarWidth}
+        onWidthChange={setSidebarWidth}
+      />
 
       <div
-        className="w-full lg:w-[var(--sidebar-width,380px)] shrink-0 lg:flex lg:h-full lg:max-h-dvh lg:flex-col lg:overflow-hidden"
+        ref={sidebarRef}
+        className="w-full lg:w-[var(--sidebar-drag-width,var(--sidebar-width,380px))] shrink-0 lg:flex lg:h-full lg:max-h-dvh lg:flex-col lg:overflow-hidden"
         style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}
       >
         {sidebar}

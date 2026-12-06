@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   IconBrandGithub,
   IconCheck,
@@ -43,6 +43,7 @@ interface SidebarProps {
   fields: ExifField[];
   fieldSet: Set<ExifField>;
   onToggleField: (field: ExifField) => void;
+  onFieldsChange: (fields: ExifField[]) => void;
   exif: NormalizedExif;
   onExifChange: (exif: NormalizedExif) => void;
   metadataDisabled: boolean;
@@ -137,6 +138,7 @@ export function Sidebar({
   fields,
   fieldSet,
   onToggleField,
+  onFieldsChange,
   exif,
   onExifChange,
   metadataDisabled,
@@ -164,7 +166,7 @@ export function Sidebar({
   };
 
   const infoRef = useRef<HTMLDialogElement>(null);
-  const detectedLogo = resolveLogo(exif);
+  const detectedLogo = useMemo(() => resolveLogo(exif), [exif]);
   const qualityPct = Math.round(quality * 100);
   const busy = !canExport || rendering;
   const [format, setFormat] = useState<"jpg" | "png">("jpg");
@@ -325,7 +327,7 @@ export function Sidebar({
                     type="button"
                     disabled={disabled || fieldSet.size === fields.length}
                     className="text-zinc-400 transition-colors enabled:hover:text-zinc-50 disabled:cursor-not-allowed disabled:opacity-40"
-                    onClick={() => fields.filter((f) => !fieldSet.has(f)).forEach(onToggleField)}
+                    onClick={() => onFieldsChange(fields)}
                   >
                     All
                   </button>
@@ -333,7 +335,7 @@ export function Sidebar({
                     type="button"
                     disabled={disabled || fieldSet.size === 0}
                     className="text-zinc-400 transition-colors enabled:hover:text-zinc-50 disabled:cursor-not-allowed disabled:opacity-40"
-                    onClick={() => fields.filter((f) => fieldSet.has(f)).forEach(onToggleField)}
+                    onClick={() => onFieldsChange([])}
                   >
                     None
                   </button>

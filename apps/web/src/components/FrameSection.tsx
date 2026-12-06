@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { ui } from "../lib/ui";
 import type { TemplateId, TemplateRenderer } from "exifmat";
 
@@ -203,7 +203,7 @@ interface FrameSectionProps {
   onTemplateChange: (id: TemplateId) => void;
 }
 
-export function FrameSection({
+export const FrameSection = memo(function FrameSection({
   templates,
   template,
   disabled,
@@ -253,4 +253,4 @@ export function FrameSection({
       ))}
     </div>
   );
-}
+});

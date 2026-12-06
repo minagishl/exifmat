@@ -8,7 +8,6 @@ import {
   type DragEvent,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
-  type WheelEvent as ReactWheelEvent,
 } from "react";
 import type { FrameResult } from "exifmat";
 import { createPortal } from "react-dom";
@@ -100,16 +99,56 @@ export function ImagePanel({
   const viewportRef = useRef<HTMLDivElement>(null);
   const [dragActive, setDragActive] = useState(false);
   const [scale, setScale] = useState(1);
-  const [panX, setPanX] = useState(0);
-  const [panY, setPanY] = useState(0);
+  const [positioned, setPositioned] = useState(false);
+  const view = useRef({ scale: 1, x: 0, y: 0 });
+  const paintFrame = useRef<number | null>(null);
   const [panning, setPanning] = useState(false);
-  const panStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
+  const panStartRef = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+    panX: number;
+    panY: number;
+  } | null>(null);
 
-  const resetView = useCallback(() => {
-    setScale(1);
-    setPanX(0);
-    setPanY(0);
+  const paintView = useCallback(() => {
+    const { scale, x, y } = view.current;
+    viewportRef.current?.style.setProperty(
+      "--preview-transform",
+      `translate(${x}px, ${y}px) scale(${scale})`,
+    );
   }, []);
+  const queueView = useCallback(() => {
+    if (paintFrame.current !== null) return;
+    paintFrame.current = requestAnimationFrame(() => {
+      paintFrame.current = null;
+      paintView();
+    });
+  }, [paintView]);
+  const resetView = useCallback(() => {
+    view.current = { scale: 1, x: 0, y: 0 };
+    paintView();
+    setScale(1);
+    setPositioned(false);
+  }, [paintView]);
+
+  useLayoutEffect(() => {
+    const pointer = panStartRef.current;
+    panStartRef.current = null;
+    const viewport = viewportRef.current;
+    if (pointer && viewport?.hasPointerCapture(pointer.pointerId)) {
+      viewport.releasePointerCapture(pointer.pointerId);
+    }
+    setPanning(false);
+    resetView();
+  }, [originalFile, resetView]);
+  useLayoutEffect(
+    () => () => {
+      if (paintFrame.current !== null) cancelAnimationFrame(paintFrame.current);
+      paintFrame.current = null;
+    },
+    [],
+  );
 
   // Keep the viewport steady while changing the frame of the same photo.
   const [viewFile, setViewFile] = useState(originalFile);
@@ -117,9 +156,6 @@ export function ImagePanel({
   if (viewFile !== originalFile) {
     setViewFile(originalFile);
     setCompareFile(null);
-    setScale(1);
-    setPanX(0);
-    setPanY(0);
   }
 
   const accept = useCallback(
@@ -173,62 +209,75 @@ export function ImagePanel({
 
   const openPicker = () => inputRef.current?.click();
 
-  const zoomAt = useCallback((clientX: number, clientY: number, factor: number) => {
+  const zoomAt = useCallback(
+    (clientX: number, clientY: number, factor: number) => {
+      const viewport = viewportRef.current;
+      if (!viewport) return;
+
+      const rect = viewport.getBoundingClientRect();
+      const cx = clientX - rect.left - rect.width / 2;
+      const cy = clientY - rect.top - rect.height / 2;
+
+      const { x, y, scale: previous } = view.current;
+      const next = clampScale(previous * factor);
+      const ratio = next / previous;
+      if (ratio === 1) return;
+      view.current = { x: cx + (x - cx) * ratio, y: cy + (y - cy) * ratio, scale: next };
+      queueView();
+      setScale(next);
+      setPositioned(view.current.x !== 0 || view.current.y !== 0);
+    },
+    [queueView],
+  );
+
+  const hasFrame = frame !== null;
+  useEffect(() => {
     const viewport = viewportRef.current;
-    if (!viewport) return;
-
-    const rect = viewport.getBoundingClientRect();
-    const cx = clientX - rect.left - rect.width / 2;
-    const cy = clientY - rect.top - rect.height / 2;
-
-    setScale((prevScale) => {
-      const nextScale = clampScale(prevScale * factor);
-      const ratio = nextScale / prevScale;
-      if (ratio === 1) return prevScale;
-      setPanX((px) => px - cx * (ratio - 1));
-      setPanY((py) => py - cy * (ratio - 1));
-      return nextScale;
-    });
-  }, []);
-
-  const onWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
-    if (!frame) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-    const factor = Math.exp(-Math.max(-120, Math.min(120, delta)) * 0.0018);
-    zoomAt(e.clientX, e.clientY, factor);
-  };
+    if (!hasFrame || !viewport) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (panStartRef.current) return;
+      const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      const factor = Math.exp(-Math.max(-120, Math.min(120, delta)) * 0.0018);
+      zoomAt(e.clientX, e.clientY, factor);
+    };
+    viewport.addEventListener("wheel", onWheel, { passive: false });
+    return () => viewport.removeEventListener("wheel", onWheel);
+  }, [hasFrame, zoomAt]);
 
   const onViewportPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!frame || e.button !== 0) return;
+    if (!frame || e.button !== 0 || panStartRef.current) return;
     if ((e.target as HTMLElement).closest("button")) return;
 
     // Keep the gesture on the image; otherwise mobile browsers treat a
     // downward drag as pull-to-refresh when the page is at scroll top.
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
-    panStartRef.current = { x: e.clientX, y: e.clientY, panX, panY };
+    panStartRef.current = {
+      pointerId: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      panX: view.current.x,
+      panY: view.current.y,
+    };
     setPanning(true);
   };
 
   const onViewportPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!panStartRef.current) return;
+    if (panStartRef.current?.pointerId !== e.pointerId) return;
     e.preventDefault();
     const { x, y, panX: startPanX, panY: startPanY } = panStartRef.current;
-    setPanX(startPanX + (e.clientX - x));
-    setPanY(startPanY + (e.clientY - y));
+    view.current.x = startPanX + (e.clientX - x);
+    view.current.y = startPanY + (e.clientY - y);
+    queueView();
   };
 
   const endPan = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!panStartRef.current) return;
+    if (panStartRef.current?.pointerId !== e.pointerId) return;
     panStartRef.current = null;
+    paintView();
+    setPositioned(view.current.x !== 0 || view.current.y !== 0);
     setPanning(false);
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch {
-      /* already released */
-    }
   };
 
   // Safari / Chrome still honor document-level pull-to-refresh unless
@@ -280,7 +329,7 @@ export function ImagePanel({
       <button
         type="button"
         aria-label="Reset zoom and position"
-        disabled={scale === 1 && panX === 0 && panY === 0}
+        disabled={scale === 1 && !positioned}
         onClick={(e) => {
           e.stopPropagation();
           resetView();
@@ -441,23 +490,20 @@ export function ImagePanel({
               scale > 1 ? "touch-none" : "touch-pan-y lg:touch-none",
               panning ? "cursor-grabbing" : frame ? "cursor-grab" : "cursor-default",
             ].join(" ")}
-            onWheel={onWheel}
+            style={
+              {
+                "--preview-transition": panning
+                  ? "none"
+                  : "transform 140ms cubic-bezier(0.2, 0.7, 0.2, 1)",
+              } as CSSProperties
+            }
             onPointerDown={onViewportPointerDown}
             onPointerMove={onViewportPointerMove}
             onPointerUp={endPan}
             onPointerCancel={endPan}
+            onLostPointerCapture={endPan}
           >
-            <div
-              className="absolute inset-0 flex items-center justify-center p-6 md:p-10"
-              style={
-                {
-                  "--preview-transform": `translate(${panX}px, ${panY}px) scale(${scale})`,
-                  "--preview-transition": panning
-                    ? "none"
-                    : "transform 140ms cubic-bezier(0.2, 0.7, 0.2, 1)",
-                } as CSSProperties
-              }
-            >
+            <div className="absolute inset-0 flex items-center justify-center p-6 md:p-10">
               {compareUrl ? (
                 <img
                   src={compareUrl}
