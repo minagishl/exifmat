@@ -79,3 +79,34 @@ test("tries native HEIF first and uses the registered decoder only if needed", a
     unregister();
   }
 });
+
+test("uses embedded JPEG metadata when a RAW container has no usable tags", async () => {
+  const photo = createCanvas(80, 40).toBuffer("image/jpeg");
+  const tiff = Buffer.alloc(32);
+  tiff.write("II");
+  tiff.writeUInt16LE(42, 2);
+  tiff.writeUInt32LE(8, 4); // IFD0
+  tiff.writeUInt16LE(1, 8); // One tag
+  tiff.writeUInt16LE(0x010f, 10); // Make
+  tiff.writeUInt16LE(2, 12); // ASCII
+  tiff.writeUInt32LE(6, 14);
+  tiff.writeUInt32LE(26, 18);
+  tiff.write("Canon", 26);
+  const exif = Buffer.concat([Buffer.from([0xff, 0xe1, 0, 40]), Buffer.from("Exif\0\0"), tiff]);
+  const comment = Buffer.alloc(4096 + 4);
+  comment.set([0xff, 0xfe, 0x10, 0x02]); // Make the preview large enough for RAW extraction.
+  const raw = Buffer.concat([
+    Buffer.from([0x49, 0x49, 0x2a, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+    photo.subarray(0, 2),
+    exif,
+    comment,
+    photo.subarray(2),
+  ]);
+  const image = await prepareImage(raw, { filename: "synthetic.dng" });
+  try {
+    expect(image.width).toBe(80);
+    expect(image.exif.make).toBe("Canon");
+  } finally {
+    image.dispose();
+  }
+});
