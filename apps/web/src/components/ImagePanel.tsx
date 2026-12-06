@@ -1,13 +1,16 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
   type DragEvent,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react";
+import type { FrameResult } from "exifmat";
 import { createPortal } from "react-dom";
 import {
   IconChevronLeft,
@@ -26,7 +29,7 @@ const ZOOM_STEP = 1.12;
 
 interface ImagePanelProps {
   hasFile: boolean;
-  url: string | null;
+  frame: FrameResult | null;
   rendering: boolean;
   error: string | null;
   /** Number of photos in the batch and the one being shown. */
@@ -42,6 +45,22 @@ interface ImagePanelProps {
 }
 
 const COMPACT_QUERY = "(max-width: 63.999rem)";
+const PHOTO_CLASS =
+  "max-h-full max-w-full select-none object-contain rounded-[2px] shadow-[0_24px_60px_-12px_rgb(0_0_0/0.6),0_0_0_1px_rgb(255_255_255/0.05)] [transform:var(--preview-transform)] [transition:var(--preview-transition)] will-change-transform";
+
+function FrameCanvas({ frame }: { frame: FrameResult }) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const canvas = frame.canvas.asImageSource();
+    if (!(canvas instanceof HTMLCanvasElement)) return;
+    canvas.className = PHOTO_CLASS;
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", "Framed preview");
+    hostRef.current?.appendChild(canvas);
+    return () => canvas.remove();
+  }, [frame]);
+  return <div ref={hostRef} className="contents" />;
+}
 
 function useIsCompact(): boolean {
   return useSyncExternalStore(
@@ -65,7 +84,7 @@ function isFileDrag(e: DragEvent): boolean {
 
 export function ImagePanel({
   hasFile,
-  url,
+  frame,
   rendering,
   error,
   count,
@@ -92,10 +111,12 @@ export function ImagePanel({
     setPanY(0);
   }, []);
 
-  // Reset zoom/pan whenever the preview image changes (adjust state during render).
-  const [viewUrl, setViewUrl] = useState(url);
-  if (viewUrl !== url) {
-    setViewUrl(url);
+  // Keep the viewport steady while changing the frame of the same photo.
+  const [viewFile, setViewFile] = useState(originalFile);
+  const [compareFile, setCompareFile] = useState<File | null>(null);
+  if (viewFile !== originalFile) {
+    setViewFile(originalFile);
+    setCompareFile(null);
     setScale(1);
     setPanX(0);
     setPanY(0);
@@ -111,17 +132,25 @@ export function ImagePanel({
 
   // Hold-to-compare: the unframed original replaces the preview while pressed.
   // Only formats the browser can decode natively (RAW cannot be shown directly).
-  const [compareUrl, setCompareUrl] = useState<string | null>(null);
+  const compare = compareFile === originalFile ? compareFile : null;
+  const [comparison, setComparison] = useState<{ file: File; url: string } | null>(null);
+  useEffect(() => {
+    if (!compare) {
+      setComparison(null);
+      return;
+    }
+    const url = URL.createObjectURL(compare);
+    setComparison({ file: compare, url });
+    return () => URL.revokeObjectURL(url);
+  }, [compare]);
+  const compareUrl = compare && comparison?.file === compare ? comparison.url : null;
   const canCompare = Boolean(originalFile && /^image\/(jpeg|png|webp)$/.test(originalFile.type));
   const startCompare = () => {
     if (!originalFile || !canCompare) return;
-    setCompareUrl(URL.createObjectURL(originalFile));
+    setCompareFile(originalFile);
   };
   const endCompare = () => {
-    setCompareUrl((current) => {
-      if (current) URL.revokeObjectURL(current);
-      return null;
-    });
+    setCompareFile(null);
   };
 
   const onDragOver = (e: DragEvent) => {
@@ -163,7 +192,7 @@ export function ImagePanel({
   }, []);
 
   const onWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
-    if (!url) return;
+    if (!frame) return;
     e.preventDefault();
     e.stopPropagation();
     const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
@@ -172,7 +201,7 @@ export function ImagePanel({
   };
 
   const onViewportPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!url || e.button !== 0) return;
+    if (!frame || e.button !== 0) return;
     if ((e.target as HTMLElement).closest("button")) return;
 
     // Keep the gesture on the image; otherwise mobile browsers treat a
@@ -361,7 +390,7 @@ export function ImagePanel({
                 </button>
               </div>
             )}
-            {canCompare && url && (
+            {canCompare && frame && (
               <button
                 type="button"
                 title="Hold to see the original"
@@ -372,6 +401,7 @@ export function ImagePanel({
                 }}
                 onPointerUp={endCompare}
                 onPointerCancel={endCompare}
+                onLostPointerCapture={endCompare}
                 onKeyDown={(e) => {
                   if ((e.key === " " || e.key === "Enter") && !e.repeat) startCompare();
                 }}
@@ -409,7 +439,7 @@ export function ImagePanel({
             className={[
               "relative min-h-0 flex-1 overflow-hidden",
               scale > 1 ? "touch-none" : "touch-pan-y lg:touch-none",
-              panning ? "cursor-grabbing" : url ? "cursor-grab" : "cursor-default",
+              panning ? "cursor-grabbing" : frame ? "cursor-grab" : "cursor-default",
             ].join(" ")}
             onWheel={onWheel}
             onPointerDown={onViewportPointerDown}
@@ -417,28 +447,34 @@ export function ImagePanel({
             onPointerUp={endPan}
             onPointerCancel={endPan}
           >
-            <div className="absolute inset-0 flex items-center justify-center p-6 md:p-10">
-              {url ? (
+            <div
+              className="absolute inset-0 flex items-center justify-center p-6 md:p-10"
+              style={
+                {
+                  "--preview-transform": `translate(${panX}px, ${panY}px) scale(${scale})`,
+                  "--preview-transition": panning
+                    ? "none"
+                    : "transform 140ms cubic-bezier(0.2, 0.7, 0.2, 1)",
+                } as CSSProperties
+              }
+            >
+              {compareUrl ? (
                 <img
-                  src={compareUrl ?? url}
-                  alt={compareUrl ? "Original photo" : "Framed preview"}
+                  src={compareUrl}
+                  alt="Original photo"
                   draggable={false}
-                  className="max-h-full max-w-full select-none object-contain rounded-[2px] shadow-[0_24px_60px_-12px_rgb(0_0_0/0.6),0_0_0_1px_rgb(255_255_255/0.05)]"
-                  style={{
-                    transform: `translate(${panX}px, ${panY}px) scale(${scale})`,
-                    transformOrigin: "center center",
-                    transition: panning ? "none" : "transform 140ms cubic-bezier(0.2, 0.7, 0.2, 1)",
-                    willChange: "transform",
-                  }}
+                  className={PHOTO_CLASS}
                 />
+              ) : frame ? (
+                <FrameCanvas frame={frame} />
               ) : (
                 <div className="h-48 w-72 animate-pulse rounded-lg bg-neutral-800/80" />
               )}
             </div>
           </div>
 
-          {url && !inHeader && zoomToolbar("absolute bottom-4 left-4 z-20")}
-          {url && inHeader && zoomSlot && createPortal(zoomToolbar(""), zoomSlot)}
+          {frame && !inHeader && zoomToolbar("absolute bottom-4 left-4 z-20")}
+          {frame && inHeader && zoomSlot && createPortal(zoomToolbar(""), zoomSlot)}
 
           {dragActive && (
             <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/40 backdrop-blur-[2px]">
@@ -454,7 +490,7 @@ export function ImagePanel({
               aria-label="Rendering"
               className={[
                 "pointer-events-none absolute inset-0 z-10 flex items-center justify-center",
-                url ? "bg-black/25" : "",
+                frame ? "bg-black/25" : "",
               ].join(" ")}
             >
               <span

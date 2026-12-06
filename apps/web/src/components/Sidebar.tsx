@@ -45,10 +45,12 @@ interface SidebarProps {
   onToggleField: (field: ExifField) => void;
   exif: NormalizedExif;
   onExifChange: (exif: NormalizedExif) => void;
+  metadataDisabled: boolean;
   quality: number;
   onQualityChange: (v: number) => void;
   disabled: boolean;
   rendering: boolean;
+  canExport: boolean;
   onDownloadJpeg: () => void;
   onDownloadPng: () => void;
   zoomSlotRef?: (el: HTMLDivElement | null) => void;
@@ -137,10 +139,12 @@ export function Sidebar({
   onToggleField,
   exif,
   onExifChange,
+  metadataDisabled,
   quality,
   onQualityChange,
   disabled,
   rendering,
+  canExport,
   onDownloadJpeg,
   onDownloadPng,
   zoomSlotRef,
@@ -162,7 +166,7 @@ export function Sidebar({
   const infoRef = useRef<HTMLDialogElement>(null);
   const detectedLogo = resolveLogo(exif);
   const qualityPct = Math.round(quality * 100);
-  const busy = disabled || rendering;
+  const busy = !canExport || rendering;
   const [format, setFormat] = useState<"jpg" | "png">("jpg");
 
   const [copyState, setCopyState] = useState<ActionState>("idle");
@@ -369,7 +373,7 @@ export function Sidebar({
                 <UiField
                   key={key}
                   label={label}
-                  disabled={disabled}
+                  disabled={metadataDisabled}
                   wide={key === "lens" || key === "dateTime"}
                   value={exif[key] ?? ""}
                   onChange={(value) => update(key, value)}
@@ -425,7 +429,7 @@ export function Sidebar({
           >
             <div className="min-h-0 overflow-hidden">
               <UiParam
-                label="Quality"
+                label="JPEG quality"
                 min={50}
                 max={100}
                 step={1}
@@ -449,7 +453,7 @@ export function Sidebar({
 
           <button
             type="button"
-            disabled={busy}
+            disabled={disabled || rendering}
             className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-zinc-100 px-3 py-2.5 text-xs font-semibold text-zinc-900 shadow-sm transition enabled:hover:brightness-110 enabled:active:translate-y-px enabled:active:brightness-95 enabled:active:shadow-none disabled:cursor-not-allowed disabled:opacity-40"
             onClick={format === "jpg" ? onDownloadJpeg : onDownloadPng}
           >

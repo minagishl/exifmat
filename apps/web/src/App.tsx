@@ -3,10 +3,12 @@ import {
   createFrame,
   listLogos,
   listTemplates,
-  parseExif,
+  prepareImage,
   type CaptionDirection,
   type ExifField,
   type NormalizedExif,
+  type FrameResult,
+  type PreparedImage,
   type TemplateId,
 } from "exifmat";
 import { ImagePanel } from "./components/ImagePanel";
@@ -73,7 +75,10 @@ function defaultFieldsFor(template: TemplateId): ExifField[] {
   return [...ALL_FIELDS];
 }
 
-const QUALITY_DEBOUNCE_MS = 400;
+const METADATA_DEBOUNCE_MS = 180;
+const EMPTY_EXIF: NormalizedExif = {};
+
+type PhotoLoad = { file: File; image: PreparedImage } | { file: File; error: string };
 
 function useDebouncedValue<T>(value: T, delay: number): T {
   const [debounced, setDebounced] = useState(value);
@@ -109,7 +114,11 @@ export default function App() {
   const [files, setFiles] = useState<File[]>([]);
   const [index, setIndex] = useState(0);
   const file = files[index] ?? null;
-  const [exif, setExif] = useState<NormalizedExif>({});
+  const [photoLoad, setPhotoLoad] = useState<PhotoLoad | null>(null);
+  const [edits, setEdits] = useState<{ image: PreparedImage; exif: NormalizedExif } | null>(null);
+  const photo = photoLoad?.file === file ? photoLoad : null;
+  const image = photo && "image" in photo ? photo.image : null;
+  const exif = (edits && edits.image === image ? edits.exif : image?.exif) ?? EMPTY_EXIF;
   const [template, setTemplate] = useState<TemplateId>(
     (saved.template as TemplateId | undefined) ?? "gallery-dark",
   );
@@ -125,7 +134,11 @@ export default function App() {
     saved.captionDirection ?? "ltr",
   );
   const [zipProgress, setZipProgress] = useState<{ done: number; total: number } | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ image: PreparedImage; frame: FrameResult } | null>(null);
+  const [previewPending, setPreviewPending] = useState(false);
+  const [previewError, setPreviewError] = useState<{ image: PreparedImage; error: string } | null>(
+    null,
+  );
   const [rendering, setRendering] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [zoomSlot, setZoomSlot] = useState<HTMLElement | null>(null);
@@ -133,7 +146,9 @@ export default function App() {
     clampSidebarWidth(saved.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH),
   );
 
-  const previewQuality = useDebouncedValue(quality, QUALITY_DEBOUNCE_MS);
+  const previewEdits = useDebouncedValue(edits, METADATA_DEBOUNCE_MS);
+  const previewExif =
+    previewEdits && previewEdits.image === image ? previewEdits.exif : image?.exif;
 
   const fieldSet = useMemo(() => new Set(fields), [fields]);
 
@@ -196,19 +211,35 @@ export default function App() {
     [files.length],
   );
 
-  // Read EXIF whenever the current photo changes
+  // Prepare only the current photo to keep decoded memory bounded for large batches.
   useEffect(() => {
+    setPhotoLoad(null);
+    setPreview(null);
+    setPreviewError(null);
+    setEdits(null);
     if (!file) return;
     let cancelled = false;
-    parseExif(file)
-      .then((parsed) => {
-        if (!cancelled) setExif(parsed);
+    let prepared: PreparedImage | undefined;
+    prepareImage(file, { maxWidth: 1600 })
+      .then((result) => {
+        if (cancelled) {
+          result.dispose();
+          return;
+        }
+        prepared = result;
+        setPhotoLoad({ file, image: result });
       })
-      .catch(() => {
-        if (!cancelled) setExif({});
+      .catch((err) => {
+        if (!cancelled) {
+          setPhotoLoad({
+            file,
+            error: err instanceof Error ? err.message : "Failed to load photo",
+          });
+        }
       });
     return () => {
       cancelled = true;
+      prepared?.dispose();
     };
   }, [file]);
 
@@ -225,18 +256,18 @@ export default function App() {
   }, [files.length, step]);
 
   useEffect(() => {
-    if (!file) return;
+    if (!image) return;
 
     let cancelled = false;
 
     const run = async () => {
-      setRendering(true);
-      setError(null);
+      setPreviewPending(true);
+      setPreviewError(null);
       try {
         await ensureFontsLoaded();
+        if (cancelled) return;
         const result = await createFrame({
-          image: file,
-          filename: file.name,
+          image,
           template,
           options: {
             showLogo,
@@ -244,26 +275,21 @@ export default function App() {
             logoId: logoId === "auto" ? undefined : logoId,
             stripBrandFromModel,
             fields,
-            exif,
+            parsedExif: previewExif,
             fontFamily: FRAME_FONT_FAMILY,
-            maxWidth: 1600,
-            quality: previewQuality,
             captionDirection,
           },
         });
-        if (cancelled) return;
-        const blob = await result.toBlob("image/jpeg");
-        const nextUrl = URL.createObjectURL(blob);
-        setPreviewUrl((prev) => {
-          if (prev) URL.revokeObjectURL(prev);
-          return nextUrl;
-        });
+        if (!cancelled) setPreview({ image, frame: result });
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to render frame");
+          setPreviewError({
+            image,
+            error: err instanceof Error ? err.message : "Failed to render frame",
+          });
         }
       } finally {
-        if (!cancelled) setRendering(false);
+        if (!cancelled) setPreviewPending(false);
       }
     };
 
@@ -273,15 +299,14 @@ export default function App() {
       cancelled = true;
     };
   }, [
-    file,
+    image,
     template,
     showLogo,
     colorLogo,
     logoId,
     stripBrandFromModel,
     fields,
-    exif,
-    previewQuality,
+    previewExif,
     captionDirection,
   ]);
 
@@ -312,7 +337,7 @@ export default function App() {
   const renderBlob = async (
     source: File,
     type: "image/jpeg" | "image/png",
-    exifOverride: NormalizedExif,
+    parsedExif?: NormalizedExif,
   ): Promise<Blob> => {
     await ensureFontsLoaded();
     const result = await createFrame({
@@ -325,7 +350,7 @@ export default function App() {
         logoId: logoId === "auto" ? undefined : logoId,
         stripBrandFromModel,
         fields,
-        exif: exifOverride,
+        parsedExif,
         fontFamily: FRAME_FONT_FAMILY,
         quality,
         captionDirection,
@@ -349,7 +374,7 @@ export default function App() {
   };
 
   const download = (type: "image/jpeg" | "image/png") => {
-    if (!file) return;
+    if (!file || !image) return;
     void withRendering(async () => {
       const blob = await renderBlob(file, type, exif);
       const url = URL.createObjectURL(blob);
@@ -372,7 +397,7 @@ export default function App() {
       for (let i = 0; i < files.length; i++) {
         const source = files[i]!;
         // The photo being edited keeps its edited metadata
-        const meta = i === index ? exif : await parseExif(source).catch(() => ({}));
+        const meta = i === index && image ? exif : undefined;
         const blob = await renderBlob(source, "image/jpeg", meta);
         let name = outputName(source, "image/jpeg");
         for (let n = 2; used.has(name); n++) {
@@ -398,13 +423,13 @@ export default function App() {
 
   /** Copy the framed image to the clipboard (PNG is the only widely supported type). */
   const copyImage = async () => {
-    if (!file) return;
+    if (!file || !image) return;
     const blob = await renderBlob(file, "image/png", exif);
     await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
   };
 
   const shareImage = async () => {
-    if (!file) return;
+    if (!file || !image) return;
     const blob = await renderBlob(file, "image/jpeg", exif);
     const shared = new File([blob], outputName(file, "image/jpeg"), { type: "image/jpeg" });
     if (!navigator.canShare?.({ files: [shared] })) throw new Error("Sharing is not supported");
@@ -437,11 +462,15 @@ export default function App() {
       fieldSet={fieldSet}
       onToggleField={toggleField}
       exif={exif}
-      onExifChange={setExif}
+      onExifChange={(next) => {
+        if (image) setEdits({ image, exif: next });
+      }}
+      metadataDisabled={!image}
       quality={quality}
       onQualityChange={setQuality}
       disabled={!file}
-      rendering={rendering}
+      rendering={rendering || Boolean(file && !photo)}
+      canExport={Boolean(image)}
       onDownloadJpeg={() => download("image/jpeg")}
       onDownloadPng={() => download("image/png")}
       photoCount={files.length}
@@ -462,9 +491,13 @@ export default function App() {
         <ImagePanel
           zoomSlot={zoomSlot}
           hasFile={file !== null}
-          url={previewUrl}
-          rendering={rendering}
-          error={error}
+          frame={preview && preview.image === image ? preview.frame : null}
+          rendering={rendering || Boolean(file && !photo) || Boolean(image && previewPending)}
+          error={
+            (photo && "error" in photo ? photo.error : null) ??
+            (previewError && previewError.image === image ? previewError.error : null) ??
+            error
+          }
           count={files.length}
           index={index}
           originalFile={file}
@@ -473,8 +506,7 @@ export default function App() {
           onClear={() => {
             setFiles([]);
             setIndex(0);
-            setExif({});
-            setPreviewUrl(null);
+            setError(null);
           }}
         />
       </div>
