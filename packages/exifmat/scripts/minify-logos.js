@@ -3,6 +3,7 @@
  *
  * Usage:
  *   bun run scripts/minify-logos.js
+ *   bun run scripts/minify-logos.js alpa.svg sony.svg
  */
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -15,14 +16,21 @@ const logosDir = join(__dirname, "../src/logos/files");
 const svgoConfig = {
   multipass: true,
   plugins: [
+    "removeScripts",
+    "convertStyleToAttrs",
+    {
+      name: "removeAttrs",
+      params: { attrs: "path:(font-.*|letter-spacing|word-spacing|text-anchor)" },
+    },
     {
       name: "preset-default",
       params: {
         overrides: {
-          cleanupIds: {
-            minify: true,
-            remove: false,
-          },
+          // Explicit black fills must remain black in brand-color mode.
+          removeUnknownsAndDefaults: { defaultAttrs: false },
+          // Preserve stroke attributes and path boundaries across SVG renderers.
+          removeUselessStrokeAndFill: false,
+          mergePaths: false,
         },
       },
     },
@@ -30,10 +38,12 @@ const svgoConfig = {
   ],
 };
 
-const files = (await readdir(logosDir)).filter((f) => f.endsWith(".svg")).sort();
+const available = (await readdir(logosDir)).filter((f) => f.endsWith(".svg")).sort();
+const selected = process.argv.slice(2);
+const files = selected.length ? available.filter((file) => selected.includes(file)) : available;
 
 if (files.length === 0) {
-  console.error("No SVG files found in", logosDir);
+  console.error("No matching SVG files found in", logosDir);
   process.exit(1);
 }
 
