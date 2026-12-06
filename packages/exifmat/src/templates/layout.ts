@@ -59,6 +59,8 @@ export const OverlayLayout = {
   glassWashRows: 8 satisfies Even,
   /** Overlay Glass: blur radius on the fade + strip band (px) */
   glassBlurPx: 64 satisfies Even,
+  /** Downsample the blur and mask surfaces on each axis. */
+  glassBlurDownsample: 4 satisfies Even,
   /**
    * Soft join height inside the photo (‰ of strip). Same-pixel blur ramps
    * across this span and is fully glass at the photo edge.

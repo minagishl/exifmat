@@ -1,4 +1,10 @@
-import type { ExifField, NormalizedExif, TemplateRenderContext, TemplateRenderer } from "../types";
+import type {
+  ExifField,
+  FrameCanvas,
+  NormalizedExif,
+  TemplateRenderContext,
+  TemplateRenderer,
+} from "../types";
 import { getCanvasEnvironment } from "../canvas";
 import {
   baselineAtCenter,
@@ -68,7 +74,7 @@ async function drawGlassExtendBlur(
   strip: number,
   edge: "top" | "bottom",
   photoY: number,
-): Promise<void> {
+): Promise<{ r: number; g: number; b: number }> {
   const blurPx = OverlayLayout.glassBlurPx;
   const over = evenPx(blurPx);
   const fadeH = evenPx(Math.max(strip * (OverlayLayout.glassFadeOfStrip / 1000), blurPx * 2), 4);
@@ -86,136 +92,172 @@ async function drawGlassExtendBlur(
   const srcSampleY = edge === "top" ? 0 : srcH - sample;
 
   const env = await getCanvasEnvironment();
+  const surfaces: FrameCanvas[] = [];
+  const surface = (width: number, height: number) => {
+    const canvas = env.createCanvas(width, height);
+    surfaces.push(canvas);
+    return canvas;
+  };
+  const fallback = { r: 40, g: 40, b: 40 };
 
-  const wash = env.createCanvas(washW, washH);
-  const wctx = wash.getContext("2d");
-  if (!wctx) return;
-  wctx.drawImage(image, 0, srcSampleY, srcW, sample, 0, 0, washW, washH);
-
-  const leftPad = over + side;
-  const padW = photoW + side * 2 + over * 2;
-  const padH = bandH + over * 2;
-  const padded = env.createCanvas(padW, padH);
-  const pctx = padded.getContext("2d");
-  if (!pctx) return;
-  pctx.imageSmoothingEnabled = true;
-
-  // Pad layout (top→bottom): for bottom edge [fade | strip]; for top [strip | fade]
-  const fadePadY = edge === "bottom" ? over : over + strip;
-  const stripPadY = edge === "bottom" ? over + fadeH : over;
-
-  pctx.drawImage(wash.asImageSource(), 0, 0, padW, padH);
-  pctx.drawImage(image, 0, srcFadeY, srcW, srcFadeH, leftPad, fadePadY, photoW, fadeH);
-  pctx.drawImage(image, 0, srcFadeY, edgeX, srcFadeH, 0, fadePadY, leftPad, fadeH);
-  pctx.drawImage(
-    image,
-    srcW - edgeX,
-    srcFadeY,
-    edgeX,
-    srcFadeH,
-    leftPad + photoW,
-    fadePadY,
-    over + side,
-    fadeH,
-  );
-  // Blur padding beyond the fade (into the photo side of the pad)
-  const padPhotoY = edge === "bottom" ? 0 : over + bandH;
-  pctx.drawImage(
-    image,
-    0,
-    srcFadeY + (edge === "top" ? srcFadeH - sample : 0),
-    srcW,
-    sample,
-    leftPad,
-    padPhotoY,
-    photoW,
-    over,
-  );
-
-  const blurredPad = env.createCanvas(padW, padH);
-  const bctx = blurredPad.getContext("2d");
-  if (!bctx) return;
-  bctx.save();
   try {
-    bctx.filter = `blur(${blurPx}px)`;
-  } catch {
-    // filter may be unavailable in some Node builds
-  }
-  bctx.drawImage(padded.asImageSource(), 0, 0);
-  bctx.filter = "none";
-  bctx.restore();
+    const wash = surface(washW, washH);
+    const wctx = wash.getContext("2d");
+    if (!wctx) return fallback;
+    wctx.drawImage(image, 0, srcSampleY, srcW, sample, 0, 0, washW, washH);
 
-  const band = env.createCanvas(photoW, bandH);
-  const bandCtx = band.getContext("2d");
-  if (!bandCtx) return;
-  bandCtx.drawImage(blurredPad.asImageSource(), leftPad, over, photoW, bandH, 0, 0, photoW, bandH);
-  bandCtx.globalCompositeOperation = "destination-in";
-  const mask = bandCtx.createLinearGradient(0, 0, 0, bandH);
-  if (edge === "bottom") {
-    const join = fadeH / bandH;
-    for (const t of [0, 0.2, 0.45, 0.7, 0.88, 1]) {
-      const s = t * t * (3 - 2 * t);
-      mask.addColorStop(join * t, `rgba(0,0,0,${s})`);
+    const leftPad = over + side;
+    const padW = photoW + side * 2 + over * 2;
+    const padH = bandH + over * 2;
+    const downsample = OverlayLayout.glassBlurDownsample;
+    const lowW = evenPx(padW / downsample);
+    const lowH = evenPx(padH / downsample);
+    const sx = lowW / padW;
+    const sy = lowH / padH;
+    const padded = surface(lowW, lowH);
+    const pctx = padded.getContext("2d");
+    if (!pctx) return fallback;
+    pctx.imageSmoothingEnabled = true;
+    pctx.scale(sx, sy);
+
+    // Pad layout (top→bottom): for bottom edge [fade | strip]; for top [strip | fade]
+    const fadePadY = edge === "bottom" ? over : over + strip;
+    const stripPadY = edge === "bottom" ? over + fadeH : over;
+
+    pctx.drawImage(wash.asImageSource(), 0, 0, padW, padH);
+    pctx.drawImage(image, 0, srcFadeY, srcW, srcFadeH, leftPad, fadePadY, photoW, fadeH);
+    pctx.drawImage(image, 0, srcFadeY, edgeX, srcFadeH, 0, fadePadY, leftPad, fadeH);
+    pctx.drawImage(
+      image,
+      srcW - edgeX,
+      srcFadeY,
+      edgeX,
+      srcFadeH,
+      leftPad + photoW,
+      fadePadY,
+      over + side,
+      fadeH,
+    );
+    // Blur padding beyond the fade (into the photo side of the pad)
+    const padPhotoY = edge === "bottom" ? 0 : over + bandH;
+    pctx.drawImage(
+      image,
+      0,
+      srcFadeY + (edge === "top" ? srcFadeH - sample : 0),
+      srcW,
+      sample,
+      leftPad,
+      padPhotoY,
+      photoW,
+      over,
+    );
+
+    const blurredPad = surface(lowW, lowH);
+    const bctx = blurredPad.getContext("2d");
+    if (!bctx) return fallback;
+    try {
+      bctx.filter = `blur(${evenPx(blurPx / downsample)}px)`;
+    } catch {
+      // filter may be unavailable in some Node builds
     }
-    mask.addColorStop(1, "rgba(0,0,0,1)");
-  } else {
-    const join = strip / bandH;
-    mask.addColorStop(0, "rgba(0,0,0,1)");
-    mask.addColorStop(join, "rgba(0,0,0,1)");
-    for (const t of [0, 0.12, 0.3, 0.55, 0.8, 1]) {
-      const s = 1 - t * t * (3 - 2 * t);
-      mask.addColorStop(join + (1 - join) * t, `rgba(0,0,0,${s})`);
+    bctx.drawImage(padded.asImageSource(), 0, 0);
+
+    const bandW = evenPx(photoW / downsample);
+    const bandHeight = evenPx(bandH / downsample);
+    const band = surface(bandW, bandHeight);
+    const bandCtx = band.getContext("2d");
+    if (!bandCtx) return fallback;
+    const blurred = blurredPad.asImageSource();
+    bandCtx.drawImage(
+      blurred,
+      leftPad * sx,
+      over * sy,
+      photoW * sx,
+      bandH * sy,
+      0,
+      0,
+      bandW,
+      bandHeight,
+    );
+    bandCtx.globalCompositeOperation = "destination-in";
+    const mask = bandCtx.createLinearGradient(0, 0, 0, bandHeight);
+    if (edge === "bottom") {
+      const join = fadeH / bandH;
+      for (const t of [0, 0.2, 0.45, 0.7, 0.88, 1]) {
+        const s = t * t * (3 - 2 * t);
+        mask.addColorStop(join * t, `rgba(0,0,0,${s})`);
+      }
+      mask.addColorStop(1, "rgba(0,0,0,1)");
+    } else {
+      const join = strip / bandH;
+      mask.addColorStop(0, "rgba(0,0,0,1)");
+      mask.addColorStop(join, "rgba(0,0,0,1)");
+      for (const t of [0, 0.12, 0.3, 0.55, 0.8, 1]) {
+        const s = 1 - t * t * (3 - 2 * t);
+        mask.addColorStop(join + (1 - join) * t, `rgba(0,0,0,${s})`);
+      }
     }
+    bandCtx.fillStyle = mask;
+    bandCtx.fillRect(0, 0, bandW, bandHeight);
+
+    const stripY = edge === "bottom" ? photoY + photoH : photoY - strip;
+    const bandY = edge === "bottom" ? photoY + photoH - fadeH : photoY - strip;
+
+    ctx.drawImage(
+      blurred,
+      leftPad * sx,
+      stripPadY * sy,
+      photoW * sx,
+      strip * sy,
+      0,
+      stripY,
+      photoW,
+      strip,
+    );
+    ctx.drawImage(band.asImageSource(), 0, bandY, photoW, bandH);
+
+    // Sample the finished strip at wash resolution, not on the output canvas.
+    wctx.clearRect(0, 0, washW, washH);
+    wctx.drawImage(
+      blurred,
+      leftPad * sx,
+      stripPadY * sy,
+      photoW * sx,
+      strip * sy,
+      0,
+      0,
+      washW,
+      washH,
+    );
+    return sampleAverage(wctx, washW, washH, fallback);
+  } finally {
+    for (const canvas of surfaces) canvas.width = canvas.height = 0;
   }
-  bandCtx.fillStyle = mask;
-  bandCtx.fillRect(0, 0, photoW, bandH);
-
-  const stripY = edge === "bottom" ? photoY + photoH : photoY - strip;
-  const bandY = edge === "bottom" ? photoY + photoH - fadeH : photoY - strip;
-
-  ctx.drawImage(
-    blurredPad.asImageSource(),
-    leftPad,
-    stripPadY,
-    photoW,
-    strip,
-    0,
-    stripY,
-    photoW,
-    strip,
-  );
-  ctx.drawImage(band.asImageSource(), 0, bandY);
 }
 
-/** Average RGB of a canvas rect (for iOS-like caption vibrancy). */
-function sampleRectAverage(
+/** Average RGB of a small wash (for iOS-like caption vibrancy). */
+function sampleAverage(
   ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
   w: number,
   h: number,
+  fallback: { r: number; g: number; b: number },
 ): { r: number; g: number; b: number } {
-  const rw = Math.max(1, Math.floor(w));
-  const rh = Math.max(1, Math.floor(h));
   let data: ImageData;
   try {
-    data = ctx.getImageData(Math.floor(x), Math.floor(y), rw, rh);
+    data = ctx.getImageData(0, 0, w, h);
   } catch {
-    return { r: 40, g: 40, b: 40 };
+    return fallback;
   }
   const px = data.data;
   let r = 0;
   let g = 0;
   let b = 0;
-  let n = 0;
-  const step = Math.max(4, Math.floor((rw * rh) / 4000) * 4);
-  for (let i = 0; i < px.length; i += step) {
+  const n = px.length / 4;
+  for (let i = 0; i < px.length; i += 4) {
     r += px[i]!;
     g += px[i + 1]!;
     b += px[i + 2]!;
-    n++;
   }
-  if (!n) return { r: 40, g: 40, b: 40 };
   return { r: r / n, g: g / n, b: b / n };
 }
 
@@ -631,7 +673,7 @@ function createOverlayGlass(): TemplateRenderer {
       canvas.height = H;
 
       ctx.drawImage(image, 0, 0, photoW, photoH);
-      await drawGlassExtendBlur(
+      const avg = await drawGlassExtendBlur(
         ctx,
         image,
         imageWidth,
@@ -643,7 +685,6 @@ function createOverlayGlass(): TemplateRenderer {
         0,
       );
 
-      const avg = sampleRectAverage(ctx, 0, photoH, W, strip);
       const adaptive = adaptiveCaptionColors(avg);
       const fg = options.textColor ?? adaptive.fg;
       const muted = options.accentColor ?? adaptive.muted;
@@ -799,7 +840,7 @@ function createOverlayGlassDate(): TemplateRenderer {
       canvas.height = H;
 
       ctx.drawImage(image, 0, photoY, photoW, photoH);
-      await drawGlassExtendBlur(
+      const topAvg = await drawGlassExtendBlur(
         ctx,
         image,
         imageWidth,
@@ -810,7 +851,7 @@ function createOverlayGlassDate(): TemplateRenderer {
         "top",
         photoY,
       );
-      await drawGlassExtendBlur(
+      const bottomAvg = await drawGlassExtendBlur(
         ctx,
         image,
         imageWidth,
@@ -828,7 +869,6 @@ function createOverlayGlassDate(): TemplateRenderer {
       // —— Top: time / date (field toggles) ——
       const dateParts = statusDateTimeTokens(exif.dateTime, fields);
       if (dateParts.length) {
-        const topAvg = sampleRectAverage(ctx, 0, 0, W, topStrip);
         const topColors = adaptiveCaptionColors(topAvg);
         const dateColor = options.accentColor ?? topColors.muted;
         const dateEdge = rtl ? padX : W - padX;
@@ -861,7 +901,6 @@ function createOverlayGlassDate(): TemplateRenderer {
       }
 
       // —— Bottom: Gallery Lens caption without time/date ——
-      const bottomAvg = sampleRectAverage(ctx, 0, photoY + photoH, W, bottomStrip);
       const adaptive = adaptiveCaptionColors(bottomAvg);
       const fg = options.textColor ?? adaptive.fg;
       const muted = options.accentColor ?? adaptive.muted;
