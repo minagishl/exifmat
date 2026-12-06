@@ -13,16 +13,11 @@ async function loadNodeEnvironment(): Promise<CanvasEnvironment> {
   // Source (bun test): ./node.ts
   // Unbundled dist/canvas/index.js: ./node.js
   // Bundled dist/index.js: ./canvas/node.js
-  const candidates = [
-    new URL("./node.ts", import.meta.url).href,
-    new URL("./node.js", import.meta.url).href,
-    new URL("./canvas/node.js", import.meta.url).href,
-  ];
-
   let lastError: unknown;
-  for (const href of candidates) {
+  // Keep these runtime-only so Vite does not emit Node adapters as browser assets.
+  for (const path of ["./node.ts", "./node.js", "./canvas/node.js"]) {
     try {
-      const mod = await dynImport(href);
+      const mod = await dynImport(new URL(path, import.meta.url).href);
       return mod.createNodeEnvironment();
     } catch (e) {
       lastError = e;
