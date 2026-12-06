@@ -91,7 +91,9 @@ export const LOGO_SVGS: Record<string, { name: string; aspect: number; svg: stri
       id,
       {
         name: LOGO_NAMES[id] ?? id,
-        aspect: aspectOf(svg),
+        get aspect() {
+          return aspectOf(svg);
+        },
         svg,
       },
     ]),

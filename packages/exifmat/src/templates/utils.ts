@@ -126,24 +126,8 @@ export async function drawLogo(
 
   const width = logoWidth(height, logo.aspect);
   try {
-    const envLoad = async (src: string) => {
-      // Prefer DOM Image when available (browser)
-      if (typeof Image !== "undefined") {
-        const img = new Image();
-        img.decoding = "async";
-        await new Promise<void>((resolve, reject) => {
-          img.onload = () => resolve();
-          img.onerror = () => reject(new Error("logo load failed"));
-          img.src = src;
-        });
-        await img.decode().catch(() => undefined);
-        return img;
-      }
-      const env = await getCanvasEnvironment();
-      return env.loadImageFromUrl(src);
-    };
-
-    const img = await loadLogoImage(logo, color, envLoad, {
+    const env = await getCanvasEnvironment();
+    const img = await loadLogoImage(logo, color, env.loadImageFromUrl, {
       colorLogo: renderCtx.options.colorLogo,
     });
     renderCtx.ctx.drawImage(img, x, y, width, height);

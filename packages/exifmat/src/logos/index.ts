@@ -3,6 +3,10 @@ import { MAKE_MATCHERS } from "./catalog";
 import { LOGO_SVGS } from "./svgs";
 
 const logoCache = new Map<string, LogoAsset>();
+type LogoLoader = (src: string) => Promise<CanvasImageSource>;
+type CachedLogo = { svg: string; image: Promise<CanvasImageSource> };
+const imageCaches = new WeakMap<LogoLoader, Map<string, CachedLogo>>();
+const MAX_DECODED_LOGOS = 64;
 
 /**
  * Marks built as a colored shape with white lettering. A flat tint would fill
@@ -144,16 +148,37 @@ async function resolveSvgMarkup(logo: LogoAsset): Promise<string> {
  * Works in browser (Image) and Node/Bun (@napi-rs/canvas loadImage).
  * Uses base64 data URLs — more reliable for native canvas SVG decoders.
  */
-export async function loadLogoImage(
+export function loadLogoImage(
   logo: LogoAsset,
   color: string,
-  loadImage: (src: string) => Promise<CanvasImageSource>,
+  loadImage: LogoLoader,
   options?: LoadLogoOptions,
 ): Promise<CanvasImageSource> {
-  const markup = await resolveSvgMarkup(logo);
-  const colored = tintSvg(markup, color, logo.id, options?.colorLogo);
-  const dataUrl = `data:image/svg+xml;base64,${toBase64(colored)}`;
-  return loadImage(dataUrl);
+  let cache = imageCaches.get(loadImage);
+  if (!cache) {
+    cache = new Map();
+    imageCaches.set(loadImage, cache);
+  }
+  const colorLogo = options?.colorLogo ?? false;
+  const key = JSON.stringify([logo.id, color, colorLogo]);
+  const existing = cache.get(key);
+  cache.delete(key);
+  if (existing?.svg === logo.svg) {
+    cache.set(key, existing);
+    return existing.image;
+  }
+
+  const image = resolveSvgMarkup(logo).then((markup) => {
+    const colored = tintSvg(markup, color, logo.id, colorLogo);
+    return loadImage(`data:image/svg+xml;base64,${toBase64(colored)}`);
+  });
+  const entry = { svg: logo.svg, image };
+  cache.set(key, entry);
+  if (cache.size > MAX_DECODED_LOGOS) cache.delete(cache.keys().next().value!);
+  void image.catch(() => {
+    if (cache.get(key) === entry) cache.delete(key);
+  });
+  return image;
 }
 
 export { MAKE_MATCHERS } from "./catalog";

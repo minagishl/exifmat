@@ -214,11 +214,13 @@ export function createBrowserEnvironment(): CanvasEnvironment {
     async loadImageFromUrl(url: string) {
       const img = new Image();
       img.crossOrigin = "anonymous";
+      img.decoding = "async";
       await new Promise<void>((resolve, reject) => {
         img.onload = () => resolve();
         img.onerror = () => reject(new Error(`Failed to load image URL`));
         img.src = url;
       });
+      await img.decode().catch(() => undefined);
       return img;
     },
   };
