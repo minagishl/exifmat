@@ -96,6 +96,7 @@ export function ImagePanel({
 }: ImagePanelProps) {
   const inHeader = useIsCompact();
   const inputRef = useRef<HTMLInputElement>(null);
+  const originalRef = useRef<HTMLImageElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const [dragActive, setDragActive] = useState(false);
   const [scale, setScale] = useState(1);
@@ -139,9 +140,9 @@ export function ImagePanel({
     if (pointer && viewport?.hasPointerCapture(pointer.pointerId)) {
       viewport.releasePointerCapture(pointer.pointerId);
     }
-    setPanning(false);
-    resetView();
-  }, [originalFile, resetView]);
+    view.current = { scale: 1, x: 0, y: 0 };
+    paintView();
+  }, [originalFile, paintView]);
   useLayoutEffect(
     () => () => {
       if (paintFrame.current !== null) cancelAnimationFrame(paintFrame.current);
@@ -156,6 +157,9 @@ export function ImagePanel({
   if (viewFile !== originalFile) {
     setViewFile(originalFile);
     setCompareFile(null);
+    setPanning(false);
+    setScale(1);
+    setPositioned(false);
   }
 
   const accept = useCallback(
@@ -169,17 +173,13 @@ export function ImagePanel({
   // Hold-to-compare: the unframed original replaces the preview while pressed.
   // Only formats the browser can decode natively (RAW cannot be shown directly).
   const compare = compareFile === originalFile ? compareFile : null;
-  const [comparison, setComparison] = useState<{ file: File; url: string } | null>(null);
-  useEffect(() => {
-    if (!compare) {
-      setComparison(null);
-      return;
-    }
+  useLayoutEffect(() => {
+    const original = originalRef.current;
+    if (!compare || !original) return;
     const url = URL.createObjectURL(compare);
-    setComparison({ file: compare, url });
+    original.src = url;
     return () => URL.revokeObjectURL(url);
   }, [compare]);
-  const compareUrl = compare && comparison?.file === compare ? comparison.url : null;
   const canCompare = Boolean(originalFile && /^image\/(jpeg|png|webp)$/.test(originalFile.type));
   const startCompare = () => {
     if (!originalFile || !canCompare) return;
@@ -504,9 +504,9 @@ export function ImagePanel({
             onLostPointerCapture={endPan}
           >
             <div className="absolute inset-0 flex items-center justify-center p-6 md:p-10">
-              {compareUrl ? (
+              {compare ? (
                 <img
-                  src={compareUrl}
+                  ref={originalRef}
                   alt="Original photo"
                   draggable={false}
                   className={PHOTO_CLASS}

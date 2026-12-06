@@ -225,27 +225,37 @@ export default function App() {
     setSidebarWidth(clampSidebarWidth(DEFAULT_SIDEBAR_WIDTH));
   };
 
-  const onFiles = useCallback((next: File[]) => {
-    if (next.length === 0) return;
+  const resetPhoto = useCallback(() => {
+    setPhotoLoad(null);
+    setPreview(null);
+    setPreviewPending(false);
+    setPreviewError(null);
+    setEdits(null);
     setError(null);
-    setFiles(next);
-    setIndex(0);
   }, []);
+
+  const onFiles = useCallback(
+    (next: File[]) => {
+      if (next.length === 0) return;
+      if (next[0] !== file) resetPhoto();
+      setFiles(next);
+      setIndex(0);
+    },
+    [file, resetPhoto],
+  );
 
   const step = useCallback(
     (delta: number) => {
-      setError(null);
-      setIndex((i) => Math.max(0, Math.min(files.length - 1, i + delta)));
+      const next = Math.max(0, Math.min(files.length - 1, index + delta));
+      if (next === index) return;
+      if (files[next] !== file) resetPhoto();
+      setIndex(next);
     },
-    [files.length],
+    [file, files, index, resetPhoto],
   );
 
   // Prepare only the current photo to keep decoded memory bounded for large batches.
   useEffect(() => {
-    setPhotoLoad(null);
-    setPreview(null);
-    setPreviewError(null);
-    setEdits(null);
     if (!file) return;
     let cancelled = false;
     let prepared: PreparedImage | undefined;
@@ -536,9 +546,9 @@ export default function App() {
           onStep={step}
           onFiles={onFiles}
           onClear={() => {
+            resetPhoto();
             setFiles([]);
             setIndex(0);
-            setError(null);
           }}
         />
       </div>
