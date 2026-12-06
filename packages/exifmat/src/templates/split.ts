@@ -1,4 +1,4 @@
-import type { ExifField, NormalizedExif, TemplateRenderer } from "../types";
+import type { TemplateRenderer } from "../types";
 import {
   baselineAtCenter,
   evenPx,
@@ -9,25 +9,15 @@ import {
   logoHeight,
   logoWidth,
 } from "./layout";
-import { activeFields, cameraLineFromContext, defaultFont, drawLogo, lensLine } from "./utils";
-
-/** Collect settings parts for spaced drawing */
-function statusSettingsParts(exif: NormalizedExif, fields: ExifField[]): string[] {
-  const parts: string[] = [];
-  if (fields.includes("focalLength") && exif.focalLength) {
-    parts.push(exif.focalLength);
-  }
-  if (fields.includes("aperture") && exif.aperture) {
-    parts.push(exif.aperture);
-  }
-  if (fields.includes("shutter") && exif.shutterSpeed) {
-    parts.push(exif.shutterSpeed);
-  }
-  if (fields.includes("iso") && exif.iso) {
-    parts.push(exif.iso.replace(/\s+/g, ""));
-  }
-  return parts;
-}
+import {
+  activeFields,
+  cameraLineFromContext,
+  defaultFont,
+  drawLogo,
+  lensLine,
+  drawTokenRowLeft,
+  settingsParts as statusSettingsParts,
+} from "./utils";
 
 function tokenRowWidth(ctx: CanvasRenderingContext2D, parts: string[], tokenGap: number): number {
   if (!parts.length) return 0;
@@ -37,34 +27,6 @@ function tokenRowWidth(ctx: CanvasRenderingContext2D, parts: string[], tokenGap:
     if (i < parts.length - 1) w += tokenGap;
   }
   return w;
-}
-
-function drawTokenRowLeft(
-  ctx: CanvasRenderingContext2D,
-  opts: {
-    parts: string[];
-    leftX: number;
-    centerY: number;
-    size: number;
-    weight: string;
-    font: string;
-    color: string;
-    tokenGap: number;
-  },
-): void {
-  if (!opts.parts.length) return;
-  ctx.font = `${opts.weight} ${opts.size}px ${opts.font}`;
-  const band = measureBand(ctx, opts.parts[0]!, opts.size);
-  const baseline = baselineAtCenter(opts.centerY, band.ascent, band.descent);
-  ctx.fillStyle = opts.color;
-  ctx.textAlign = "left";
-  ctx.textBaseline = "alphabetic";
-  let x = opts.leftX;
-  for (let i = 0; i < opts.parts.length; i++) {
-    const part = opts.parts[i]!;
-    ctx.fillText(part, x, baseline);
-    x += ctx.measureText(part).width + opts.tokenGap;
-  }
 }
 
 /**

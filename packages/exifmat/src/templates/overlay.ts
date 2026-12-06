@@ -1,10 +1,4 @@
-import type {
-  ExifField,
-  FrameCanvas,
-  NormalizedExif,
-  TemplateRenderContext,
-  TemplateRenderer,
-} from "../types";
+import type { FrameCanvas, TemplateRenderContext, TemplateRenderer } from "../types";
 import { getCanvasEnvironment } from "../canvas";
 import {
   baselineAtCenter,
@@ -25,26 +19,11 @@ import {
   cameraLineFromContext,
   defaultFont,
   drawLogo,
+  drawTokenRowRight as drawTokenRow,
   lensLine,
   settingsLine,
+  settingsParts,
 } from "./utils";
-
-function settingsParts(exif: NormalizedExif, fields: ExifField[]): string[] {
-  const parts: string[] = [];
-  if (fields.includes("focalLength") && exif.focalLength) {
-    parts.push(exif.focalLength);
-  }
-  if (fields.includes("aperture") && exif.aperture) {
-    parts.push(exif.aperture);
-  }
-  if (fields.includes("shutter") && exif.shutterSpeed) {
-    parts.push(exif.shutterSpeed);
-  }
-  if (fields.includes("iso") && exif.iso) {
-    parts.push(exif.iso.replace(/\s+/g, ""));
-  }
-  return parts;
-}
 
 function drawVeil(ctx: CanvasRenderingContext2D, W: number, H: number): void {
   const gradH = evenPx((H * OverlayLayout.veilHeightPercent) / 100, 4);
@@ -345,34 +324,6 @@ async function drawOverlayClassicCaption(rc: TemplateRenderContext): Promise<voi
   }
 
   ctx.textAlign = "left";
-}
-
-function drawTokenRow(
-  ctx: CanvasRenderingContext2D,
-  opts: {
-    parts: string[];
-    rightX: number;
-    centerY: number;
-    size: number;
-    weight: string;
-    font: string;
-    color: string;
-    tokenGap: number;
-  },
-): void {
-  if (!opts.parts.length) return;
-  ctx.font = `${opts.weight} ${opts.size}px ${opts.font}`;
-  const band = measureBand(ctx, opts.parts[0]!, opts.size);
-  const baseline = baselineAtCenter(opts.centerY, band.ascent, band.descent);
-  ctx.fillStyle = opts.color;
-  ctx.textAlign = "right";
-  ctx.textBaseline = "alphabetic";
-  let x = opts.rightX;
-  for (let i = opts.parts.length - 1; i >= 0; i--) {
-    const part = opts.parts[i]!;
-    ctx.fillText(part, x, baseline);
-    if (i > 0) x -= ctx.measureText(part).width + opts.tokenGap;
-  }
 }
 
 /** Classic stack: logo → camera → lens · settings (bottom-left; rtl → bottom-right) */

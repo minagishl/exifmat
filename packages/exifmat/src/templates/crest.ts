@@ -1,4 +1,4 @@
-import type { ExifField, NormalizedExif, TemplateRenderer } from "../types";
+import type { TemplateRenderer } from "../types";
 import {
   baselineAtCenter,
   CrestLayout,
@@ -10,24 +10,7 @@ import {
   logoHeight,
   logoWidth,
 } from "./layout";
-import { activeFields, cameraLineFromContext, defaultFont, drawLogo } from "./utils";
-
-function settingsParts(exif: NormalizedExif, fields: ExifField[]): string[] {
-  const parts: string[] = [];
-  if (fields.includes("focalLength") && exif.focalLength) {
-    parts.push(exif.focalLength);
-  }
-  if (fields.includes("aperture") && exif.aperture) {
-    parts.push(exif.aperture);
-  }
-  if (fields.includes("shutter") && exif.shutterSpeed) {
-    parts.push(exif.shutterSpeed);
-  }
-  if (fields.includes("iso") && exif.iso) {
-    parts.push(exif.iso.replace(/\s+/g, ""));
-  }
-  return parts;
-}
+import { activeFields, cameraLineFromContext, defaultFont, drawLogo, settingsParts } from "./utils";
 
 function createCrest(
   id: "crest-white" | "crest-dark",

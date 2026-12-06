@@ -1,4 +1,4 @@
-import type { ExifField, NormalizedExif, TemplateRenderContext, TemplateRenderer } from "../types";
+import type { TemplateRenderContext, TemplateRenderer } from "../types";
 import {
   baselineAtCenter,
   brandDividerY,
@@ -12,25 +12,16 @@ import {
   logoHeight,
   logoWidth,
 } from "./layout";
-import { activeFields, cameraLineFromContext, defaultFont, drawLogo, lensLine } from "./utils";
-
-/** Collect settings parts for spaced drawing */
-function statusSettingsParts(exif: NormalizedExif, fields: ExifField[]): string[] {
-  const parts: string[] = [];
-  if (fields.includes("focalLength") && exif.focalLength) {
-    parts.push(exif.focalLength);
-  }
-  if (fields.includes("aperture") && exif.aperture) {
-    parts.push(exif.aperture);
-  }
-  if (fields.includes("shutter") && exif.shutterSpeed) {
-    parts.push(exif.shutterSpeed);
-  }
-  if (fields.includes("iso") && exif.iso) {
-    parts.push(exif.iso.replace(/\s+/g, ""));
-  }
-  return parts;
-}
+import {
+  activeFields,
+  cameraLineFromContext,
+  defaultFont,
+  drawLogo,
+  lensLine,
+  drawTokenRowLeft,
+  drawTokenRowRight,
+  settingsParts as statusSettingsParts,
+} from "./utils";
 
 function brandGroupWidth(
   rc: TemplateRenderContext,
@@ -100,66 +91,6 @@ async function drawBrandGroup(
   }
 
   return logoH;
-}
-
-/** Draw tokens right-aligned with a shared glyph-centered baseline */
-function drawTokenRowRight(
-  ctx: CanvasRenderingContext2D,
-  opts: {
-    parts: string[];
-    rightX: number;
-    centerY: number;
-    size: number;
-    weight: string;
-    font: string;
-    color: string;
-    tokenGap: number;
-  },
-): void {
-  if (!opts.parts.length) return;
-  ctx.font = `${opts.weight} ${opts.size}px ${opts.font}`;
-  const band = measureBand(ctx, opts.parts[0]!, opts.size);
-  const baseline = baselineAtCenter(opts.centerY, band.ascent, band.descent);
-
-  ctx.fillStyle = opts.color;
-  ctx.textAlign = "right";
-  ctx.textBaseline = "alphabetic";
-  let x = opts.rightX;
-  for (let i = opts.parts.length - 1; i >= 0; i--) {
-    const part = opts.parts[i]!;
-    ctx.fillText(part, x, baseline);
-    if (i > 0) x -= ctx.measureText(part).width + opts.tokenGap;
-  }
-}
-
-/** Draw tokens left-aligned from `leftX` */
-function drawTokenRowLeft(
-  ctx: CanvasRenderingContext2D,
-  opts: {
-    parts: string[];
-    leftX: number;
-    centerY: number;
-    size: number;
-    weight: string;
-    font: string;
-    color: string;
-    tokenGap: number;
-  },
-): void {
-  if (!opts.parts.length) return;
-  ctx.font = `${opts.weight} ${opts.size}px ${opts.font}`;
-  const band = measureBand(ctx, opts.parts[0]!, opts.size);
-  const baseline = baselineAtCenter(opts.centerY, band.ascent, band.descent);
-
-  ctx.fillStyle = opts.color;
-  ctx.textAlign = "left";
-  ctx.textBaseline = "alphabetic";
-  let x = opts.leftX;
-  for (let i = 0; i < opts.parts.length; i++) {
-    const part = opts.parts[i]!;
-    ctx.fillText(part, x, baseline);
-    x += ctx.measureText(part).width + opts.tokenGap;
-  }
 }
 
 function createGallery(

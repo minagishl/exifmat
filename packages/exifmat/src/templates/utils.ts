@@ -2,7 +2,7 @@ import type { ExifField, NormalizedExif, TemplateRenderContext } from "../types"
 import { formatCamera, formatSettingsLine } from "../exif";
 import { loadLogoImage } from "../logos";
 import { getCanvasEnvironment } from "../canvas";
-import { logoWidth, statusDateTimeTokens } from "./layout";
+import { baselineAtCenter, logoWidth, measureBand, statusDateTimeTokens } from "./layout";
 
 export function roundRect(
   ctx: CanvasRenderingContext2D,
@@ -112,6 +112,54 @@ export function settingsLine(exif: NormalizedExif, fields: ExifField[]): string 
 
 export function dateLine(exif: NormalizedExif, fields: ExifField[]): string {
   return statusDateTimeTokens(exif.dateTime, fields).join(" ");
+}
+
+interface TokenRow {
+  parts: string[];
+  centerY: number;
+  size: number;
+  weight: string;
+  font: string;
+  color: string;
+  tokenGap: number;
+}
+
+/** Draw spaced tokens on a shared glyph-centered baseline. */
+function drawTokenRow(
+  ctx: CanvasRenderingContext2D,
+  opts: TokenRow,
+  align: "left" | "right",
+  edge: number,
+): void {
+  if (!opts.parts.length) return;
+  ctx.font = `${opts.weight} ${opts.size}px ${opts.font}`;
+  const band = measureBand(ctx, opts.parts[0]!, opts.size);
+  const baseline = baselineAtCenter(opts.centerY, band.ascent, band.descent);
+  ctx.fillStyle = opts.color;
+  ctx.textAlign = align;
+  ctx.textBaseline = "alphabetic";
+  const step = align === "right" ? -1 : 1;
+  for (let i = step < 0 ? opts.parts.length - 1 : 0; i >= 0 && i < opts.parts.length; i += step) {
+    const part = opts.parts[i]!;
+    ctx.fillText(part, edge, baseline);
+    if (i + step >= 0 && i + step < opts.parts.length) {
+      edge += step * (ctx.measureText(part).width + opts.tokenGap);
+    }
+  }
+}
+
+export function drawTokenRowLeft(
+  ctx: CanvasRenderingContext2D,
+  opts: TokenRow & { leftX: number },
+) {
+  drawTokenRow(ctx, opts, "left", opts.leftX);
+}
+
+export function drawTokenRowRight(
+  ctx: CanvasRenderingContext2D,
+  opts: TokenRow & { rightX: number },
+) {
+  drawTokenRow(ctx, opts, "right", opts.rightX);
 }
 
 export async function drawLogo(

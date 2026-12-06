@@ -1,4 +1,4 @@
-import type { ExifField, NormalizedExif, TemplateRenderer } from "../types";
+import type { TemplateRenderer } from "../types";
 import {
   baselineAtCenter,
   brandDividerY,
@@ -12,24 +12,14 @@ import {
   logoHeight,
   logoWidth,
 } from "./layout";
-import { activeFields, cameraLineFromContext, defaultFont, drawLogo, roundRect } from "./utils";
-
-function settingsParts(exif: NormalizedExif, fields: ExifField[]): string[] {
-  const parts: string[] = [];
-  if (fields.includes("focalLength") && exif.focalLength) {
-    parts.push(exif.focalLength);
-  }
-  if (fields.includes("aperture") && exif.aperture) {
-    parts.push(exif.aperture);
-  }
-  if (fields.includes("shutter") && exif.shutterSpeed) {
-    parts.push(exif.shutterSpeed);
-  }
-  if (fields.includes("iso") && exif.iso) {
-    parts.push(exif.iso.replace(/\s+/g, ""));
-  }
-  return parts;
-}
+import {
+  activeFields,
+  cameraLineFromContext,
+  defaultFont,
+  drawLogo,
+  roundRect,
+  settingsParts,
+} from "./utils";
 
 /**
  * Card — paper mat with a rounded photo and a centered two-line caption
