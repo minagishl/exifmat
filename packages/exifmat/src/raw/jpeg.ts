@@ -5,10 +5,6 @@
 
 const MIN_JPEG_BYTES = 2_048;
 
-function isMarker(byte: number): boolean {
-  return byte >= 0xc0 && byte !== 0xff;
-}
-
 /**
  * Walk a JPEG starting at `start` and return the end index (exclusive), or -1.
  */
@@ -47,18 +43,14 @@ function scanJpegEnd(data: Uint8Array, start: number): number {
       const eoi = indexOfEoi(data, i);
       return eoi;
     }
-
-    if (!isMarker(marker) && marker !== 0xe0 && marker < 0xe0 && marker !== 0xfe) {
-      // Unknown but length-based APP/COM/DHT/etc. already skipped via len
-    }
   }
 
   return -1;
 }
 
 function indexOfEoi(data: Uint8Array, from: number): number {
-  for (let i = from; i < data.length - 1; i++) {
-    if (data[i] === 0xff && data[i + 1] === 0xd9) {
+  for (let i = data.indexOf(0xff, from); i !== -1; i = data.indexOf(0xff, i + 1)) {
+    if (data[i + 1] === 0xd9) {
       return i + 2;
     }
     // Skip escaped 0xFF 0x00 in entropy stream — still fine to scan for FFD9
@@ -81,8 +73,8 @@ export function findEmbeddedJpegs(
   const maxResults = options?.maxResults ?? 32;
   const found: EmbeddedJpeg[] = [];
 
-  for (let i = 0; i < data.length - 3; i++) {
-    if (data[i] !== 0xff || data[i + 1] !== 0xd8 || data[i + 2] !== 0xff) {
+  for (let i = data.indexOf(0xff); i !== -1 && i < data.length - 3; i = data.indexOf(0xff, i + 1)) {
+    if (data[i + 1] !== 0xd8 || data[i + 2] !== 0xff) {
       continue;
     }
 

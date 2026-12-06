@@ -122,6 +122,26 @@ describe("magic detection", () => {
 });
 
 describe("embedded JPEG scan", () => {
+  test("passes over fill bytes and escaped markers in JPEG entropy data", () => {
+    const jpeg = tinyJpeg();
+    const container = Uint8Array.of(
+      0xff,
+      0xff,
+      ...jpeg.subarray(0, jpeg.length - 2),
+      0xff,
+      0x00,
+      0xd9,
+      0xff,
+      0xff,
+      0xd9,
+      0xff,
+    );
+    const found = findEmbeddedJpegs(container.subarray(1), { minSize: 1 });
+    expect(found).toHaveLength(1);
+    expect(found[0]?.offset).toBe(1);
+    expect(found[0]?.size).toBe(jpeg.length + 4);
+  });
+
   test("finds largest JPEG in a padded buffer", () => {
     const small = tinyJpeg();
     // Build a larger fake JPEG by repeating SOS payload before EOI
