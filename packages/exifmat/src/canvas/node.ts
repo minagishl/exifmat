@@ -10,7 +10,8 @@ type NapiCanvasModule = {
     width: number;
     height: number;
     getContext: (type: "2d") => CanvasRenderingContext2D;
-    toBuffer: (mime?: string, config?: { quality?: number }) => Buffer;
+    toBuffer: (mime?: string) => Buffer;
+    encode: (format: "png" | "jpeg" | "webp", quality?: number) => Promise<Buffer>;
     toDataURL: (mime?: string, quality?: number) => string;
   };
   loadImage: (src: string | Buffer | URL) => Promise<
@@ -61,10 +62,21 @@ function wrapNapiCanvas(canvas: ReturnType<NapiCanvasModule["createCanvas"]>): F
     asImageSource() {
       return canvas as unknown as CanvasImageSource;
     },
-    toBuffer(type?: string, quality?: number) {
+    async toBuffer(type?: string, quality?: number) {
       const mime = type ?? "image/png";
-      const buf = canvas.toBuffer(mime, quality != null ? { quality } : undefined);
-      return new Uint8Array(buf);
+      const percent =
+        quality == null || Number.isNaN(quality)
+          ? undefined
+          : Math.round(Math.max(0, Math.min(1, quality)) * 100);
+      let buf: Buffer;
+      if (mime === "image/jpeg" || mime === "image/webp") {
+        buf = await canvas.encode(mime === "image/jpeg" ? "jpeg" : "webp", percent);
+      } else if (mime === "image/png") {
+        buf = await canvas.encode("png");
+      } else {
+        buf = canvas.toBuffer(mime);
+      }
+      return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
     },
   };
 }
@@ -80,7 +92,8 @@ async function toBuffer(input: ImageInput): Promise<Buffer> {
     return readFile(input);
   }
   if (input instanceof ArrayBuffer) return Buffer.from(input);
-  if (input instanceof Uint8Array) return Buffer.from(input);
+  if (input instanceof Uint8Array)
+    return Buffer.from(input.buffer, input.byteOffset, input.byteLength);
   if (typeof Blob !== "undefined" && input instanceof Blob) {
     const ab = await input.arrayBuffer();
     return Buffer.from(ab);
