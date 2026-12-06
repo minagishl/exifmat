@@ -160,13 +160,20 @@ async function loadImage(input: ImageInput, options?: LoadImageOptions): Promise
       const size = targetSize(full.width, full.height, options?.maxWidth);
       if (size.width === full.width && size.height === full.height) return ownBitmap(full);
       try {
-        return ownBitmap(
-          await createImageBitmap(full, {
+        try {
+          const resized = await createImageBitmap(full, {
             resizeWidth: size.width,
             resizeHeight: size.height,
             resizeQuality: "high",
-          }),
-        );
+          });
+          if (resized.width === size.width && resized.height === size.height) {
+            return ownBitmap(resized);
+          }
+          resized.close();
+        } catch {
+          // Bitmap resize is not available in every browser that supports bitmap decode.
+        }
+        return bakeDrawable(full, size.width, size.height);
       } finally {
         full.close();
       }
